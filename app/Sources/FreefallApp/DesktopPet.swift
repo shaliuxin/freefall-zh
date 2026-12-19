@@ -282,7 +282,7 @@ private final class DesktopPetPanel: NSPanel {
 private struct DesktopPetView: View {
     @ObservedObject var state: AppState
     @ObservedObject var buddy: BuddyModel
-    @ViewState private var hovering = false  // 汉化版改进：@ViewState 而非裸 @State（#386，CLT 无 SwiftUI 宏）
+    @ViewState private var hovering = false  // 汉化版改进：用项目内的 State 别名（#386，CLT 无 SwiftUI 宏）
 
     private var petState: BuddyState {
         if state.listening { return .listening }
