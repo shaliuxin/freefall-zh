@@ -513,12 +513,12 @@ final class AppState: ObservableObject {
             d.set(first.model, forKey: "model")
             d.set(true, forKey: "providerPickedForMe")
         }
-        // 汉化版改进：手动配置的模型地址随下次启动恢复（didSet 在 init 里不触发）。
+        // 汉化版改进：手动配置的模型地址随下次启动恢复（didSet 在 init 里不触发；
+        // 同步大脑环境的方法调用须等全部存储属性初始化完，见 init 末尾）。
         if let data = d.data(forKey: "baseURLs"),
            let saved = try? JSONDecoder().decode([String: String].self, from: data), !saved.isEmpty {
             baseURLs = saved
         }
-        syncBrainBaseURLs()
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -562,6 +562,9 @@ final class AppState: ObservableObject {
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
+        // 汉化版改进：全部存储属性已初始化，这里才能调方法——把手动配置的
+        // 模型地址（上面刚恢复的 baseURLs）同步进大脑子进程环境。
+        syncBrainBaseURLs()
     }
 
     /// macOS's own shortcut table and enabled keyboards (read-only preferences).
@@ -660,7 +663,7 @@ final class AppState: ObservableObject {
 
     /// 设置或清除某 vendor 的手动模型地址（空串 = 清除，回到官方地址）。
     /// 与更换模型同等待遇：运行中的大脑重启以用上新地址。
-    func setBaseURL(_ vendor: String, url: String) {
+    func setBaseURL(_ vendor: String, _ url: String) {
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
             guard baseURLs[vendor] != nil else { return }
