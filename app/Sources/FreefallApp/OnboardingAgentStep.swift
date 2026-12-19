@@ -48,6 +48,10 @@ extension OnboardingView {
         if state.provider != before {
             keyDraft = KeychainDraft()
             keyCheck = .idle
+            // 汉化版改进：手动地址与模型列表跟着提供商走。
+            baseURLDraft = state.baseURLs[BrainLaunch.provider(named: name).vendor] ?? ""
+            state.fetchedModels = []
+            state.modelFetchNote = nil
         }
     }
 
@@ -106,7 +110,10 @@ extension OnboardingView {
             }
         }
         // Ask each agent CLI whether it is signed in, once, when this page shows.
-        .onAppear { if state.agentAccounts.isEmpty && !isStatic { state.checkAgentAccounts() } }
+        .onAppear {
+            baseURLDraft = state.baseURLs[chosen.vendor] ?? ""  // 汉化版改进：手动配置区可能已展开
+            if state.agentAccounts.isEmpty && !isStatic { state.checkAgentAccounts() }
+        }
     }
 
     // MARK: Signed in on this Mac
@@ -225,12 +232,14 @@ extension OnboardingView {
                     OBSegments(label: "提供商", options: Self.manualProviders,
                                selection: Binding(get: { state.provider }, set: { pick($0) }))
                     if Self.manualProviders.contains(where: { $0.value == state.provider }) {
+                        baseURLRow  // 汉化版改进：手动输入模型地址
                         if state.provider == "Local" {
                             Text("本机 Ollama 模型，无需密钥也不联网。请先在本机安装 Ollama 并拉取视觉模型。")
                                 .font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
                         } else {
                             keyRow
                         }
+                        availableModelsRow  // 汉化版改进：选择可用模型
                         modelRow
                         ModelPicksNote(provider: state.provider, model: state.model)
                         Text(dataLine(state.provider)).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink)
@@ -244,6 +253,8 @@ extension OnboardingView {
                 .background(RoundedRectangle(cornerRadius: 14).fill(OB.card))
             }
         }
+        // 汉化版改进：手动配置区每次展开/收起，把已存的模型地址同步进输入框草稿。
+        .onChange(of: showManual) { _, open in if open { baseURLDraft = state.baseURLs[chosen.vendor] ?? "" } }
     }
 
     @ViewBuilder var keyRow: some View {
@@ -293,6 +304,103 @@ extension OnboardingView {
             Text("获取地址：\(chosen.keyHint)（将保存为系统钥匙串项 \(account)）")
                 .font(.callout).foregroundStyle(OB.ink2)
         }
+    }
+
+    // MARK: 汉化版改进：手动配置模型（模型地址 / API Key / 选择可用模型）
+
+    /// 各提供商的官方地址（与 src/freefall/config.py 的 DEFAULT_BASE_URLS 一致）：
+    /// 「获取可用模型」在没有手动地址、也没有环境变量/配置文件地址时用它。
+    static let defaultBaseURLs: [String: String] = [
+        "deepseek": "https://api.deepseek.com", "openai": "https://api.openai.com/v1",
+        "anthropic": "https://api.anthropic.com/v1", "gemini": "https://generativelanguage.googleapis.com/v1beta",
+        "openrouter": "https://openrouter.ai/api/v1", "ollama": "http://127.0.0.1:11434/v1",
+    ]
+
+    /// 手动输入模型地址：留空 = 提供商官方地址；填写后，应用把它作为
+    /// FREEFALL_<VENDOR>_BASE_URL 交给大脑，请求发往该地址（网关、代理或
+    /// 自建服务），密钥校验与「获取可用模型」也用同一地址。
+    @ViewBuilder var baseURLRow: some View {
+        HStack(spacing: 10) {
+            Text("模型地址").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+            Group {
+                if isStatic {
+                    OBFieldLook(text: baseURLDraft.isEmpty ? "留空使用官方地址" : baseURLDraft,
+                                placeholder: baseURLDraft.isEmpty, mono: true)
+                } else {
+                    TextField("留空使用官方地址；可填网关、代理或自建服务地址", text: $baseURLDraft)
+                        .textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
+                        .onSubmit(commitBaseURL)
+                }
+            }
+            .obControl("模型地址", hint: "手动输入模型地址：留空用提供商官方 API；填写后请求发往该地址")
+            if !baseURLDraft.isEmpty {
+                Button("恢复官方地址") { baseURLDraft = ""; commitBaseURL() }
+                    .buttonStyle(OBTextButton(accent: true))
+                    .obControl("恢复官方地址", hint: "清除手动地址，回到提供商官方 API")
+            }
+        }
+    }
+
+    /// 选择可用模型：从生效的模型地址拉取列表（OpenAI 兼容的 /models 接口），
+    /// 点选即填入下方「模型」。拉取失败不拦路：仍可在下方手动输入模型名。
+    @ViewBuilder var availableModelsRow: some View {
+        HStack(spacing: 10) {
+            Text("可用模型").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+            Button("获取可用模型列表") { fetchModels() }
+                .buttonStyle(OBSecondaryButton())
+                .obControl("获取可用模型列表", hint: "从模型地址拉取可用模型（/models 接口），供点选")
+            if !state.fetchedModels.isEmpty {
+                Menu("选择模型（\(state.fetchedModels.count)）") {
+                    ForEach(Array(state.fetchedModels.enumerated()), id: \.offset) { _, name in
+                        Button(name) { state.model = name; state.applyBrainSettings() }
+                    }
+                }
+                .obControl("选择模型", hint: "点选拉取到的模型，填入下方「模型」")
+            }
+            if let note = state.modelFetchNote {
+                Text(note).font(.callout).foregroundStyle(OB.ink2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// 提交模型地址：存入 state.baseURLs（持久化并注入大脑环境）；地址变了，
+    /// 旧列表作废。
+    func commitBaseURL() {
+        let before = state.baseURLs[chosen.vendor]
+        state.setBaseURL(chosen.vendor, baseURLDraft)
+        baseURLDraft = state.baseURLs[chosen.vendor] ?? ""  // 归一化：去首尾空白；空则回到占位符
+        if state.baseURLs[chosen.vendor] != before {
+            state.fetchedModels = []
+            state.modelFetchNote = nil
+        }
+    }
+
+    /// 「获取可用模型列表」：地址 = 手动配置 > 环境变量/配置文件 > 官方默认；
+    /// 鉴权头按提供商而定（OpenAI 兼容用 Bearer；Anthropic 用 x-api-key；
+    /// Gemini 用 x-goog-api-key）。密钥优先用正在输入的草稿，其次钥匙串已存的。
+    func fetchModels() {
+        let vendor = chosen.vendor
+        let base = state.brainBaseURL(vendor: vendor) ?? Self.defaultBaseURLs[vendor] ?? ""
+        guard let url = URL(string: base), url.scheme == "http" || url.scheme == "https" else {
+            state.fetchedModels = []
+            state.modelFetchNote = "请先填写有效的模型地址（http/https）。"
+            return
+        }
+        var headers: [String: String] = [:]
+        if let account = chosen.keyAccount {
+            let key = keyDraft.canSave ? keyDraft.value : KeychainStore.keys(for: [account])[account]
+            switch vendor {
+            case "anthropic":
+                headers["x-api-key"] = key ?? ""
+                headers["anthropic-version"] = "2023-06-01"
+            case "gemini":
+                headers["x-goog-api-key"] = key ?? ""
+            default:
+                if let key, !key.isEmpty { headers["Authorization"] = "Bearer \(key)" }
+            }
+        }
+        state.modelFetchNote = nil
+        state.listModelsAt(base, headers)
     }
 
     var modelRow: some View {

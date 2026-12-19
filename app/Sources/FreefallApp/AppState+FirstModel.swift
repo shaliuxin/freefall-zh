@@ -85,6 +85,27 @@ extension AppState {
               let rows = obj["data"] as? [[String: Any]] else { return nil }
         return rows.compactMap { $0["id"] as? String }
     }
+
+    /// 汉化版改进：「选择可用模型」的列表来源。GET <base>/models —— 任意
+    /// OpenAI 兼容地址（手动配置的模型地址，或提供商官方地址），有密钥就带上
+    /// Bearer。响应与 Ollama 同为 `{"data": [{"id": ...}]}`；任何失败都是空列表，
+    /// 由调用方说明原因。不联网于测试（listModelsAt 被替换）。
+    static func compatibleModelNames(base: String, headers: [String: String], done: @escaping ([String]) -> Void) {
+        let trimmed = base.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
+        guard let url = URL(string: trimmed + "/models") else {
+            DispatchQueue.main.async { done([]) }
+            return
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 8
+        for (field, value) in headers where !value.isEmpty { request.setValue(value, forHTTPHeaderField: field) }
+        let session = URLSession(configuration: .ephemeral)
+        session.dataTask(with: request) { data, _, _ in
+            let names = data.flatMap { ollamaModelNames($0) } ?? []
+            session.finishTasksAndInvalidate()
+            DispatchQueue.main.async { done(names) }
+        }.resume()
+    }
 }
 
 /// The planner benchmark's picks for a provider, one line each: best

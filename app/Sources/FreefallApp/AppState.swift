@@ -164,6 +164,17 @@ final class AppState: ObservableObject {
             if !pickingFirstModel { providerPickedForMe = false }  // a typed model is kept at the next launch too
         }
     }
+    /// 汉化版改进：手动输入的模型地址（引导的「手动配置模型与 API Key」），
+    /// 按大脑的 vendor 名（"openai"、"ollama"…）各存一条。应用把它作为
+    /// FREEFALL_<VENDOR>_BASE_URL 环境变量交给它启动的大脑
+    /// （src/freefall/config.py 的 `Config.base_url_unchecked` 最先读这个名字），
+    /// 网关、代理、自建服务因此成为一等设置。空/不存在 = 提供商官方地址。
+    @Published var baseURLs: [String: String] = [:] {
+        didSet {
+            if let data = try? JSONEncoder().encode(baseURLs) { defaults.set(data, forKey: "baseURLs") }
+            syncBrainBaseURLs()
+        }
+    }
     /// The provider came from `ModelChoice.firstWorking`, not from the user,
     /// so a better one found later (a Codex sign-in, a pulled Ollama model)
     /// may replace it. Any choice the user makes clears it.
@@ -391,6 +402,16 @@ final class AppState: ObservableObject {
     lazy var listOllamaModels: (@escaping ([String]) -> Void) -> Void = { [unowned self] done in
         AppState.pulledOllamaModels(baseURL: self.localBaseURL, done: done)
     }
+    /// 汉化版改进：「选择可用模型」拉到的模型列表与失败原因（引导的手动配置区）。
+    /// `listModelsAt` 在测试里被替换（测试不联网）。
+    @Published var fetchedModels: [String] = []
+    @Published var modelFetchNote: String?
+    lazy var listModelsAt: (String, [String: String]) -> Void = { base, headers in
+        AppState.compatibleModelNames(base: base, headers: headers) { [unowned self] names in
+            fetchedModels = names
+            modelFetchNote = names.isEmpty ? "未能从该地址获取模型列表；可在下方「模型」手动输入模型名。" : nil
+        }
+    }
     /// `codex login status` into `chatgptSignIn`; replaced in tests (no process runs).
     lazy var checkCodexSignIn: (@escaping () -> Void) -> Void = { [unowned self] done in
         self.checkChatGPTPlan(then: done)
@@ -492,6 +513,12 @@ final class AppState: ObservableObject {
             d.set(first.model, forKey: "model")
             d.set(true, forKey: "providerPickedForMe")
         }
+        // 汉化版改进：手动配置的模型地址随下次启动恢复（didSet 在 init 里不触发）。
+        if let data = d.data(forKey: "baseURLs"),
+           let saved = try? JSONDecoder().decode([String: String].self, from: data), !saved.isEmpty {
+            baseURLs = saved
+        }
+        syncBrainBaseURLs()
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -608,11 +635,41 @@ final class AppState: ObservableObject {
         return try? String(contentsOf: config, encoding: .utf8)
     }
 
-    /// A vendor's custom base URL as the brain will read it (environment, then
-    /// its config file); nil for the company's own API. The onboarding key
-    /// check sends the key there, as the brain will.
+    /// A vendor's custom base URL as the brain will read it: 汉化版改进——
+    /// 手动配置的地址最先，其次环境变量，再次大脑的配置文件；nil 为官方 API。
+    /// The onboarding key check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
-        Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+        if let manual = baseURLs[vendor], !manual.isEmpty { return manual }
+        return Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment, configText: brainConfigText)
+    }
+
+    /// The manual base URLs as the brain child's environment: the names
+    /// `Config.base_url_unchecked` reads (FREEFALL_<VENDOR>_BASE_URL). Kept in
+    /// `brain.baseEnvironment`, so the brain the app starts uses them.
+    var baseURLEnv: [String: String] {
+        var env: [String: String] = [:]
+        for (vendor, url) in baseURLs where !url.isEmpty {
+            env["FREEFALL_\(vendor.uppercased().replacingOccurrences(of: "-", with: "_"))_BASE_URL"] = url
+        }
+        return env
+    }
+
+    func syncBrainBaseURLs() {
+        brain.baseEnvironment = ProcessInfo.processInfo.environment.merging(baseURLEnv) { _, manual in manual }
+    }
+
+    /// 设置或清除某 vendor 的手动模型地址（空串 = 清除，回到官方地址）。
+    /// 与更换模型同等待遇：运行中的大脑重启以用上新地址。
+    func setBaseURL(_ vendor: String, url: String) {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            guard baseURLs[vendor] != nil else { return }
+            baseURLs.removeValue(forKey: vendor)
+        } else {
+            guard baseURLs[vendor] != trimmed else { return }
+            baseURLs[vendor] = trimmed
+        }
+        applyBrainSettings()
     }
 
     /// Who receives per-app notes (the planner only), named like the disclosure.

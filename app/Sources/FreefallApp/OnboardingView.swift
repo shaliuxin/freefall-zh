@@ -23,6 +23,8 @@ struct OnboardingView: View {
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyCheck: KeyCheckPhase = .idle
     @ViewState var manualOpen: Bool?
+    /// 汉化版改进：「模型地址」输入框的草稿（回车提交到 state.baseURLs）。
+    @ViewState var baseURLDraft = ""
     @ViewState var apps: [String] = []
     @ViewState var guide: GuidePhase
     @ViewState var guideTask: Task<Void, Never>?
