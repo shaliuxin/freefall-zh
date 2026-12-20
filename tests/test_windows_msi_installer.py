@@ -60,7 +60,7 @@ def test_a_start_menu_entry_runs_the_launcher():
     # valid shell link (its id list resolves to bin\freefall-pet.exe via
     # SHGetPathFromIDListW); check-msi.ps1 verifies it through the Win32 API,
     # because WScript.Shell reads an empty TargetPath for .lnk files whose
-    # name is not ASCII (CI runs 50680898546..50694026307).
+    # name is not ASCII (proved by the name swap in run 50697336349).
     link = links["Freefall"]
     assert link.get("Target") == "[INSTALLFOLDER]freefall.cmd"
     assert link.get("WorkingDirectory") == "INSTALLFOLDER"

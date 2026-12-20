@@ -119,11 +119,13 @@ Write-Host "Start menu: Freefall -> $($Link.TargetPath)"
 #
 # The pet entry is read through the Win32 shell API, not WScript.Shell: on the
 # CI image, CreateShortcut().TargetPath came back empty for the Chinese-named
-# .lnk while resolving all 18 ASCII-named .lnk files in the same folder (runs
-# 50680898546..50694026307). The exported bytes of that file are a valid
-# MS-SHLLINK and the shell API below resolves it to its real target, so the
-# shortcut the user gets is fine; the empty read is a WScript.Shell quirk with
-# non-ASCII file names, not a bad entry.
+# .lnk while resolving all 18 ASCII-named .lnk files in the same folder. A
+# controlled swap in run 50697336349 proved the cause is the file name, not
+# the content: the pet entry's own bytes read fine under WScript.Shell once
+# copied to an ASCII file name, and Freefall.lnk's bytes read empty once
+# copied to the Chinese name. The .lnk the user gets is a valid shell link
+# (SHGetPathFromIDListW resolves it to bin\freefall-pet.exe); Explorer shows
+# and runs it -- NTFS file names are Unicode.
 $PetWant = Join-Path $InstallDir "bin\freefall-pet.exe"
 $MenuDir = Split-Path -LiteralPath $Shortcut
 Add-Type -TypeDefinition @'
@@ -153,31 +155,6 @@ public static class LnkApi {
 }
 '@
 function Get-LnkTarget([string] $Path) { [LnkApi]::TargetOf($Path) }
-function Try-WshTarget([string] $Path) {
-  try { (New-Object -ComObject WScript.Shell).CreateShortcut($Path).TargetPath }
-  catch { "EX: $($_.Exception.Message)" }
-}
-
-# --- EXPERIMENT (temporary, one CI round): the WScript.Shell empty read above
-# is correlated with the Chinese file name; confirm it by swapping names. Copy
-# the pet entry's bytes to an ASCII name, and Freefall.lnk's bytes to the name
-# 桌宠.lnk (built from code points, so this script stays ASCII), then read each
-# both ways. Remove once the run answers it. ---
-Write-Host "DIAG MenuDir=$MenuDir"
-$PetLnk = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
-  Where-Object { $_.Name -match '[^\x00-\x7F]' })
-Write-Host "DIAG cjkNamedLnkCount=$($PetLnk.Count) petTargetByApi=[$(if ($PetLnk.Count -ge 1) { Get-LnkTarget $PetLnk[0].FullName })]"
-if ($PetLnk.Count -ge 1) {
-  $asciiCopy = Join-Path $env:TEMP "ff-pet-ascii-copy.lnk"
-  Copy-Item -LiteralPath $PetLnk[0].FullName -Destination $asciiCopy -Force
-  Write-Host "DIAG petContent+asciiName via WSH=[$(Try-WshTarget $asciiCopy)]"
-  Remove-Item -LiteralPath $asciiCopy -Force
-}
-$cjkCopy = Join-Path $env:TEMP (([string][char]0x684C) + ([string][char]0x5BA0) + ".lnk")  # 桌宠.lnk
-Copy-Item -LiteralPath $Shortcut -Destination $cjkCopy -Force
-Write-Host "DIAG freefallContent+cjkName via WSH=[$(Try-WshTarget $cjkCopy)]"
-Remove-Item -LiteralPath $cjkCopy -Force
-# --- END EXPERIMENT ---
 
 $PetLinks = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
   Where-Object { (Get-LnkTarget $_.FullName) -eq $PetWant })
