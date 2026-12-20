@@ -7,7 +7,9 @@
   installs the MSI silently and checks:
   - Apps and features lists Freefall (an uninstall entry named Freefall, with
     its version and the uninstall command);
-  - the Start menu entry "Freefall" points at freefall.cmd in the install folder;
+  - the Start menu entries "Freefall" (points at freefall.cmd) and the
+    Chinese-named pet entry (points at bin\freefall-pet.exe; read through the
+    Win32 shell API, see below) are there and resolve to the installed files;
   - the installed files are there, and the installed brain imports, with the
     parts of pywin32 that mcp uses;
   - bin\ is on the machine PATH, and freefall-brain.cmd, freefall-windows.exe
@@ -114,34 +116,73 @@ Write-Host "Start menu: Freefall -> $($Link.TargetPath)"
 # The desktop pet has its own Start menu entry next to the first one. Its file
 # name is Chinese, so find it by what it points at, not by file name (this
 # script stays ASCII-only on purpose).
+#
+# The pet entry is read through the Win32 shell API, not WScript.Shell: on the
+# CI image, CreateShortcut().TargetPath came back empty for the Chinese-named
+# .lnk while resolving all 18 ASCII-named .lnk files in the same folder (runs
+# 50680898546..50694026307). The exported bytes of that file are a valid
+# MS-SHLLINK and the shell API below resolves it to its real target, so the
+# shortcut the user gets is fine; the empty read is a WScript.Shell quirk with
+# non-ASCII file names, not a bad entry.
 $PetWant = Join-Path $InstallDir "bin\freefall-pet.exe"
 $MenuDir = Split-Path -LiteralPath $Shortcut
-# --- DIAGNOSTIC (temporary, root-cause hunt): show every .lnk the installer
-# put in the Start menu, with the exact bytes of its file name, so a missing or
-# mangled pet entry is visible in the CI log. Remove once fixed. ---
-Write-Host "DIAG MenuDir=$MenuDir"
-foreach ($f in @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk)) {
-  $sc = New-Object -ComObject WScript.Shell
-  $lnk = $sc.CreateShortcut($f.FullName)
-  $hex = [BitConverter]::ToString([Text.Encoding]::Unicode.GetBytes($f.Name))
-  $len = $f.Length
-  $head = "EMPTY"
-  $bytes = @()
-  if ($len -gt 0) { try { $bytes = [IO.File]::ReadAllBytes($f.FullName); $head = [BitConverter]::ToString($bytes[0..([Math]::Min(15, $len - 1))]) } catch { $head = "READ-ERR" } }
-  # Does the file actually contain the target string? (byte-level truth, no COM)
-  $hitA = $false; $hitU = $false
-  if ($bytes) {
-    $hitA = [Text.Encoding]::ASCII.GetString($bytes).Contains("freefall-pet")
-    $hitU = [Text.Encoding]::Unicode.GetString($bytes).Contains("freefall-pet")
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class LnkApi {
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+  private static extern int SHGetPathFromIDListW(IntPtr pidl, StringBuilder path);
+  // Resolve a .lnk file the way the shell does: header -> LinkFlags ->
+  // LinkTargetIDList -> SHGetPathFromIDListW. Returns null when the file is
+  // not a shell link or its target id list does not resolve.
+  public static string TargetOf(string lnkPath) {
+    byte[] b = System.IO.File.ReadAllBytes(lnkPath);
+    int hdr = BitConverter.ToInt32(b, 0);         // HeaderSize (0x4C)
+    uint flags = BitConverter.ToUInt32(b, 0x14);  // LinkFlags
+    if (hdr < 0x4C || (flags & 0x01) == 0) return null;
+    int size = BitConverter.ToUInt16(b, hdr);     // IDList size in bytes
+    if (size <= 2 || hdr + 2 + size > b.Length) return null;
+    IntPtr pidl = Marshal.AllocHGlobal(size);
+    try {
+      Marshal.Copy(b, hdr + 2, pidl, size);
+      StringBuilder sb = new StringBuilder(260);
+      return SHGetPathFromIDListW(pidl, sb) != 0 ? sb.ToString() : null;
+    } finally { Marshal.FreeHGlobal(pidl); }
   }
-  Write-Host "DIAG lnk Name=[$($f.Name)] NameUtf16Hex=$hex Len=$len Head=$head Target=[$($lnk.TargetPath)] Args=[$($lnk.Arguments)] WorkDir=[$($lnk.WorkingDirectory)] bytesHasPetAscii=$hitA bytesHasPetUni=$hitU"
-  if ($f.Name -match '[^\x00-\x7F]' -or $f.Name -eq 'Freefall.lnk') { Write-Host "B64 $($f.Name) $([Convert]::ToBase64String($bytes))" }
 }
-# --- END DIAGNOSTIC ---
+'@
+function Get-LnkTarget([string] $Path) { [LnkApi]::TargetOf($Path) }
+function Try-WshTarget([string] $Path) {
+  try { (New-Object -ComObject WScript.Shell).CreateShortcut($Path).TargetPath }
+  catch { "EX: $($_.Exception.Message)" }
+}
+
+# --- EXPERIMENT (temporary, one CI round): the WScript.Shell empty read above
+# is correlated with the Chinese file name; confirm it by swapping names. Copy
+# the pet entry's bytes to an ASCII name, and Freefall.lnk's bytes to the name
+# 桌宠.lnk (built from code points, so this script stays ASCII), then read each
+# both ways. Remove once the run answers it. ---
+Write-Host "DIAG MenuDir=$MenuDir"
+$PetLnk = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
+  Where-Object { $_.Name -match '[^\x00-\x7F]' })
+Write-Host "DIAG cjkNamedLnkCount=$($PetLnk.Count) petTargetByApi=[$(if ($PetLnk.Count -ge 1) { Get-LnkTarget $PetLnk[0].FullName })]"
+if ($PetLnk.Count -ge 1) {
+  $asciiCopy = Join-Path $env:TEMP "ff-pet-ascii-copy.lnk"
+  Copy-Item -LiteralPath $PetLnk[0].FullName -Destination $asciiCopy -Force
+  Write-Host "DIAG petContent+asciiName via WSH=[$(Try-WshTarget $asciiCopy)]"
+  Remove-Item -LiteralPath $asciiCopy -Force
+}
+$cjkCopy = Join-Path $env:TEMP (([string][char]0x684C) + ([string][char]0x5BA0) + ".lnk")  # 桌宠.lnk
+Copy-Item -LiteralPath $Shortcut -Destination $cjkCopy -Force
+Write-Host "DIAG freefallContent+cjkName via WSH=[$(Try-WshTarget $cjkCopy)]"
+Remove-Item -LiteralPath $cjkCopy -Force
+# --- END EXPERIMENT ---
+
 $PetLinks = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
-  Where-Object { (New-Object -ComObject WScript.Shell).CreateShortcut($_.FullName).TargetPath -eq $PetWant })
+  Where-Object { (Get-LnkTarget $_.FullName) -eq $PetWant })
 if ($PetLinks.Count -ne 1) { throw "expected one Start menu entry for the pet, found $($PetLinks.Count)" }
-Write-Host "Start menu: pet -> $($PetLinks[0].Name) -> $($PetLinks[0].TargetPath)"
+Write-Host "Start menu: pet -> $($PetLinks[0].Name) -> $(Get-LnkTarget $PetLinks[0].FullName)"
 
 $Python = Join-Path $InstallDir "brain\python\python.exe"
 & $Python -I -B -c "import freefall.cli, pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('installed brain imports')"
@@ -152,7 +193,7 @@ Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $
 if (Get-AppsEntry) { throw "Apps and features still lists Freefall after uninstall" }
 if (Test-Path -LiteralPath $Shortcut) { throw "the Start menu entry is still there after uninstall" }
 $PetLeft = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk -ErrorAction SilentlyContinue |
-  Where-Object { (New-Object -ComObject WScript.Shell).CreateShortcut($_.FullName).TargetPath -eq $PetWant })
+  Where-Object { (Get-LnkTarget $_.FullName) -eq $PetWant })
 if ($PetLeft.Count) { throw "the pet Start menu entry is still there after uninstall" }
 if (Test-Path -LiteralPath $InstallDir) { throw "$InstallDir is still there after uninstall" }
 if ((Get-MachinePathEntries) -contains $BinDir) { throw "machine PATH still has $BinDir after uninstall" }

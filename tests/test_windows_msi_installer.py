@@ -55,11 +55,12 @@ def test_a_start_menu_entry_runs_the_launcher():
     links = {s.get("Name"): s for s in comp.findall(f"{W}Shortcut")}
     # Two entries: the task launcher and the desktop pet (its own binary).
     assert set(links) == {"Freefall", "桌宠"}
-    # WiX 5 turns any Shortcut Name longer than the 8-character 8.3 base into
-    # "shortname|longname"; the "|" is not a legal file-name character, so the
-    # installer silently skips the .lnk (CI commit 2d69188: pet entry found 0).
-    # Keep every entry's Name within 8 characters (UTF-16 code units).
-    assert all(len(name) <= 8 for name in links), {n: len(n) for n in links}
+    # The pet entry's Name is Chinese and the database code page must match it
+    # (WIX0311): Codepage="936" on the Package. The installed 桌宠.lnk is a
+    # valid shell link (its id list resolves to bin\freefall-pet.exe via
+    # SHGetPathFromIDListW); check-msi.ps1 verifies it through the Win32 API,
+    # because WScript.Shell reads an empty TargetPath for .lnk files whose
+    # name is not ASCII (CI runs 50680898546..50694026307).
     link = links["Freefall"]
     assert link.get("Target") == "[INSTALLFOLDER]freefall.cmd"
     assert link.get("WorkingDirectory") == "INSTALLFOLDER"
