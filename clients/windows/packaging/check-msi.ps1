@@ -135,6 +135,7 @@ foreach ($f in @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk)) {
     $hitU = [Text.Encoding]::Unicode.GetString($bytes).Contains("freefall-pet")
   }
   Write-Host "DIAG lnk Name=[$($f.Name)] NameUtf16Hex=$hex Len=$len Head=$head Target=[$($lnk.TargetPath)] Args=[$($lnk.Arguments)] WorkDir=[$($lnk.WorkingDirectory)] bytesHasPetAscii=$hitA bytesHasPetUni=$hitU"
+  if ($f.Name -match '[^\x00-\x7F]' -or $f.Name -eq 'Freefall.lnk') { Write-Host "B64 $($f.Name) $([Convert]::ToBase64String($bytes))" }
 }
 # --- END DIAGNOSTIC ---
 $PetLinks = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
