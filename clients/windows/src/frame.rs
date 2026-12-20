@@ -206,23 +206,23 @@ pub fn to_bgr24(src: &Bgra) -> (u32, Vec<u8>) {
 pub fn capture_unavailable(session: Option<u32>, supported: Result<bool, String>) -> Option<String> {
     if session == Some(0) {
         return Some(
-            "capture: this process runs in Windows session 0 (an SSH or service logon), which has no desktop \
-             to capture. Run freefall-windows from a signed-in desktop session, or use --fake"
+            "捕获：本进程运行在 Windows 会话 0（SSH 或服务登录）中，该会话没有可捕获的桌面。\
+             请从已登录的桌面会话运行 freefall-windows，或使用 --fake"
                 .into(),
         );
     }
     match supported {
         Ok(true) => None,
         Ok(false) => Some(
-            "capture: Windows says screen capture (Windows.Graphics.Capture) is not available in this session. \
-             It needs Windows 10 1903 or later and a desktop with a display driver: a remote, virtual or \
-             locked-down session (no GPU or Basic Display Adapter only, capture blocked by policy) can turn it \
-             off. Run freefall-windows from the signed-in desktop of this PC, or use --fake to check the rest"
+            "捕获：Windows 表示屏幕捕获（Windows.Graphics.Capture）在此会话中不可用。\
+             它需要 Windows 10 1903 或更高版本，以及带有显示驱动程序的桌面：远程、虚拟或受限会话\
+             （无 GPU 或仅有基本显示适配器、捕获被策略阻止）可能将其关闭。请从本机的已登录桌面运行 \
+             freefall-windows，或使用 --fake 检查其余部分"
                 .into(),
         ),
         Err(e) => Some(format!(
-            "capture: the Windows.Graphics.Capture check failed: {e}. Run freefall-windows from the signed-in \
-             desktop of this PC, and include this line if you report it"
+            "捕获：Windows.Graphics.Capture 检查失败：{e}。请从本机的已登录桌面运行 freefall-windows，\
+             并在报告时附上这一行"
         )),
     }
 }
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn capture_in_session_zero_names_the_session_not_the_windows_version() {
         let why = capture_unavailable(Some(0), Err("the specified service is not installed".into())).unwrap();
-        assert!(why.contains("session 0"), "{why}");
+        assert!(why.contains("会话 0"), "{why}");
         assert!(!why.contains("1903"), "{why}");
     }
 
@@ -244,16 +244,16 @@ mod tests {
         assert_eq!(capture_unavailable(None, Ok(true)), None);
         let off = capture_unavailable(Some(7), Ok(false)).unwrap();
         assert!(
-            off.contains("not available in this session") && off.contains("--fake"),
+            off.contains("在此会话中不可用") && off.contains("--fake"),
             "{off}"
         );
         let why = capture_unavailable(Some(7), Err("Class not registered (0x80040154)".into())).unwrap();
         assert!(
-            why.contains("0x80040154") && why.contains("check failed") && !why.contains("1903"),
+            why.contains("0x80040154") && why.contains("检查失败") && !why.contains("1903"),
             "{why}"
         );
         // A session id that cannot be read does not count as session 0.
-        assert!(capture_unavailable(None, Ok(false)).unwrap().contains("not available"));
+        assert!(capture_unavailable(None, Ok(false)).unwrap().contains("不可用"));
     }
 
     #[test]

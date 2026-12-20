@@ -47,17 +47,17 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
+        let mut value = || it.next().cloned().ok_or(format!("{flag} 需要一个值"));
         match flag.as_str() {
             "--brain" => a.brain = value()?,
             "--text" => a.text = Some(value()?),
-            "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
+            "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode 只能是 dry-run、background、guide 或 drive")?,
             "--private" => a.private = Some(value()?),
-            "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
+            "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds 必须是一个数字")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
-            other => return Err(format!("unknown argument {other}\n{USAGE}")),
+            other => return Err(format!("未知参数 {other}\n{USAGE}")),
         }
     }
     // TODO(drive): drive stays refused until (1) a consent flow exists and
@@ -69,35 +69,35 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     // refused outside the target in Private mode (keys::require_on_target).
     // All are built and tested with fakes; none has run on Windows yet.
     if a.mode == Mode::Drive {
-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
+        return Err("drive（接管）模式需要应用的同意流程，而这个无界面客户端没有该流程".into());
     }
     // Background acts only on a bound app, and only --private binds one: a full
     // screen session would answer every acting line with no_target_app (#1155).
     if a.mode == Mode::Background && a.private.is_none() {
-        return Err("background mode acts on one app: add --private APP, for example --private notepad".into());
+        return Err("background（后台）模式只作用于一个应用：请添加 --private APP，例如 --private notepad".into());
     }
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
-        return Err("--text needs a non-empty request".into());
+        return Err("--text 需要一个非空的请求内容".into());
     }
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "用法: --fake [--brain URL] [--text 文本] [--mode dry-run|background|guide] [--private 名称] [--seconds 秒数] [--yes]";
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
     pid: 4242,
     start_time: 1,
 };
-const TASK_TIMEOUT: &str = "timed out before the task ended";
+const TASK_TIMEOUT: &str = "任务结束前已超时";
 /// Brain errors that refuse the request itself: the model has no key, or a
 /// scripted demo model was asked to act outside dry-run.
 const REFUSED_REQUEST: [&str; 2] = ["missing_key", "dry_run_only"];
 /// What a run without `--text` prints: it captured nothing.
-pub const NO_SCREEN_SENT: &str = "connected, no screen sent (no --text: connection check only)";
+pub const NO_SCREEN_SENT: &str = "已连接，未发送屏幕（未提供 --text：仅连接检查）";
 /// Printed for a brain this launch did not start: it holds no token we
 /// gave it, so it cannot prove what it is.
-pub const NOT_VERIFIED: &str = "brain not verified: this launch did not start the brain";
+pub const NOT_VERIFIED: &str = "大脑未经验证：本次启动并未启动该大脑";
 
 /// The binaries' exit code for a run: 0 when the task finished (or there was
 /// no task, only a connection check), 3 when another Freefall's brain refused
@@ -107,7 +107,7 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("error: {e}");
+            eprintln!("错误：{e}");
             if e.starts_with(ANOTHER_FREEFALL) {
                 ANOTHER_FREEFALL_EXIT
             } else {
@@ -219,10 +219,10 @@ pub fn run_with_output(
         // Select once. Capture still checks the bound instance on every frame.
         let display = if cfg.platform.as_deref() == Some("windows") {
             match backends.capture.displays().as_slice() {
-                [] => return Err("no display".into()),
+                [] => return Err("没有可用的显示器".into()),
                 [only] => only.id,
                 displays => private_display(hooks.target, displays, &backends.capture.windows())
-                    .ok_or_else(|| format!("no visible window of {name:?} on any display"))?,
+                    .ok_or_else(|| format!("任何显示器上都找不到 {name:?} 的可见窗口"))?,
             }
         } else {
             1
@@ -237,11 +237,11 @@ pub fn run_with_output(
     let mut c = Client::new(cfg, t, backends);
     c.set_user_monitor(hooks.user_events);
     let created = c.start(Duration::from_secs(5))?;
-    output(format!("session {} with {}", created.session, created.brain));
+    output(format!("会话 {}，大脑为 {}", created.session, created.brain));
     if verified {
-        output("brain verified: it is the brain this launch started".into());
+        output("大脑已验证：它就是本次启动所启动的大脑".into());
     } else {
-        output(format!("{NOT_VERIFIED} at {}", a.brain));
+        output(format!("{NOT_VERIFIED}（{}）", a.brain));
     }
     output(disclosure::line(&created, &disclosure::env_base_url));
     // No request, no frame: a bare launch (the Linux menu entry, the Windows
@@ -260,13 +260,13 @@ pub fn run_with_output(
         gate.check(&recipients, &mut output)?;
     }
     let sent = c.capture_once()?;
-    for line in log_lines("capture", c.log.drain(..)) {
+    for line in log_lines("捕获", c.log.drain(..)) {
         output(line);
     }
     if !sent {
         // A refused first capture (Private-mode plan or guard) used to leave
         // no trace: the run exited 0 with nothing on screen (#793).
-        output("first capture sent no frame".into());
+        output("首次捕获未发送任何帧".into());
     }
     c.send_text(text)?;
     let start = Instant::now();
@@ -276,20 +276,20 @@ pub fn run_with_output(
     let released = c.release_input();
     for r in &c.results {
         output(format!(
-            "{} ok={} {}",
+            "{} 成功={} {}",
             r.cmd_id,
             r.ok,
             r.error.as_deref().unwrap_or_default()
         ));
     }
     for s in &c.said {
-        output(format!("say: {s}"));
+        output(format!("发言：{s}"));
     }
     if c.stopped() {
-        output("stopped: Esc pressed twice".into());
+        output("已停止：连按了两次 Esc".into());
     }
     if !released.is_empty() {
-        output(format!("released: {}", released.join(", ")));
+        output(format!("已释放：{}", released.join(", ")));
     }
     // Windows Background input refusals, one hint per command (public #900).
     for hint in c.refusal_hints() {
@@ -297,7 +297,7 @@ pub fn run_with_output(
     }
     // The rest of the session log: capture refusals, brain errors,
     // confirmations and release failures (public #907, #806).
-    for line in log_lines("log", c.log.drain(..)) {
+    for line in log_lines("日志", c.log.drain(..)) {
         output(line);
     }
     outcome
@@ -348,7 +348,7 @@ fn wait_for_task<T: Transport>(
         match event {
             Some(BrainEvent::TaskUpdated(t)) => match t.state.as_str() {
                 "done" => return Ok(()),
-                "stopped" => return Err("task stopped".into()),
+                "stopped" => return Err("任务已停止".into()),
                 _ => {}
             },
             // The brain refused the request before any task existed: no task
@@ -502,7 +502,7 @@ mod tests {
     fn a_brain_that_serves_another_freefall_is_named_plainly() {
         use crate::session::ANOTHER_FREEFALL;
         assert_eq!(exit_code(Err(ANOTHER_FREEFALL.into())), ANOTHER_FREEFALL_EXIT);
-        assert_eq!(exit_code(Err("cannot reach the brain: refused".into())), 1);
+        assert_eq!(exit_code(Err("无法连接到本机大脑：refused".into())), 1);
     }
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -610,7 +610,7 @@ mod tests {
         assert_eq!(got.frames, 0, "{out:?}");
         assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE]);
         assert!(
-            out.iter().any(|l| l.starts_with("connected, no screen sent")),
+            out.iter().any(|l| l.starts_with("已连接，未发送屏幕")),
             "{out:?}"
         );
         assert!(asked.borrow().is_empty(), "nothing to consent to");
@@ -626,10 +626,10 @@ mod tests {
         let (hooks, asked) = real_hooks(&path, &[None]);
         let err = run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap_err();
         let got = brain.join().unwrap();
-        assert!(err.starts_with("no screen sent"), "{err}");
+        assert!(err.starts_with("未发送屏幕"), "{err}");
         assert_eq!(got.frames, 0);
         assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE]);
-        assert!(asked.borrow()[0].contains("to Anthropic"), "{:?}", asked.borrow());
+        assert!(asked.borrow()[0].contains("Anthropic"), "{:?}", asked.borrow());
         assert!(!path.exists());
 
         // Enter: the frame and the request go out, and the yes is kept.
@@ -639,7 +639,7 @@ mod tests {
         run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |l| out.push(l)).unwrap();
         let got = brain.join().unwrap();
         assert!(got.frames >= 1, "{out:?}");
-        assert!(out.contains(&"consent: accepted for Anthropic".to_string()), "{out:?}");
+        assert!(out.contains(&"同意：已接受 Anthropic".to_string()), "{out:?}");
 
         // The same recipients on the next run: no question.
         let (url, brain) = stub_brain(anthropic_brain());
@@ -654,9 +654,9 @@ mod tests {
         let (url, brain) = stub_brain(more);
         let (hooks, asked) = real_hooks(&path, &[Some("n\n")]);
         let err = run_with_output("test", &args(&url), fakes::backends(None).0, hooks, |_| {}).unwrap_err();
-        assert_eq!(err, "no screen sent: you did not accept");
+        assert_eq!(err, "未发送屏幕：你未接受");
         assert_eq!(brain.join().unwrap().frames, 0);
-        assert!(asked.borrow()[0].contains("OpenAI is new"), "{:?}", asked.borrow());
+        assert!(asked.borrow()[0].contains("新增"), "{:?}", asked.borrow());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
@@ -745,7 +745,7 @@ mod tests {
             assert_eq!(h.ax_reads.borrow().len(), frames as usize);
         };
         check(&["done"], u64::MAX, Ok(()), 1);
-        check(&["stopped"], 2, Err("task stopped".into()), 1);
+        check(&["stopped"], 2, Err("任务已停止".into()), 1);
         check(&["active"], 1, Err(TASK_TIMEOUT.into()), 1);
         check(&["active", "done"], 2, Ok(()), 2);
     }

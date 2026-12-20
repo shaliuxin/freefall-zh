@@ -16,6 +16,6 @@ fn a_run_without_text_builds_no_screen_backend() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("cannot reach the brain"), "{stderr}");
-    assert!(!stderr.contains("Freefall is sharing"), "{stderr}");
+    assert!(stderr.contains("无法连接到本机大脑"), "{stderr}");
+    assert!(!stderr.contains("正在把"), "{stderr}");
 }

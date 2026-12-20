@@ -81,7 +81,7 @@ impl StartedBrain {
             .spawn()
             .map_err(|e| {
                 format!(
-                    "cannot start the bundled brain ({}): {e}",
+                    "无法启动内置大脑（{}）：{e}",
                     cmd.get_program().to_string_lossy()
                 )
             })?;
@@ -99,7 +99,7 @@ impl StartedBrain {
             if let Ok(Some(status)) = brain.child.try_wait() {
                 brain.stop();
                 return Err(format!(
-                    "the brain exited ({}) before it listened on {addr}.{}",
+                    "大脑在 {addr} 上监听之前就退出了（{}）。{}",
                     describe(status),
                     brain.printed()
                 ));
@@ -110,7 +110,7 @@ impl StartedBrain {
             if start.elapsed() >= wait {
                 brain.stop();
                 return Err(format!(
-                    "the brain did not listen on {addr} within {} s, so it was stopped.{}",
+                    "大脑在 {} 秒内未在 {addr} 上监听，因此已被停止。{}",
                     wait.as_secs(),
                     brain.printed()
                 ));
@@ -130,7 +130,7 @@ impl StartedBrain {
         let status = self.child.try_wait().ok().flatten()?;
         self.stop();
         Some(format!(
-            "the brain exited ({}) during the run.{}",
+            "大脑在运行期间退出了（{}）。{}",
             describe(status),
             self.printed()
         ))
@@ -150,11 +150,11 @@ impl StartedBrain {
     fn printed(&self) -> String {
         let lines = self.output.lock().unwrap_or_else(|e| e.into_inner());
         if lines.is_empty() {
-            return " It printed nothing.".into();
+            return "它没有输出任何内容。".into();
         }
-        let mut text = String::from(" Its output:");
+        let mut text = String::from("它的输出：");
         for line in lines.iter() {
-            text.push_str("\nbrain: ");
+            text.push_str("\n大脑：");
             text.push_str(line);
         }
         text
@@ -185,8 +185,8 @@ fn read_lines(stream: impl Read + Send + 'static, output: Arc<Mutex<Vec<String>>
 
 fn describe(status: ExitStatus) -> String {
     match status.code() {
-        Some(code) => format!("exit code {code}"),
-        None => "stopped by a signal".into(),
+        Some(code) => format!("退出码 {code}"),
+        None => "被信号终止".into(),
     }
 }
 
@@ -243,7 +243,7 @@ pub fn ensure_with(url: &str, exe: &Path, wait: Duration, launcher: Option<Strin
             if let Some(note) = moved {
                 eprintln!("{note}");
             }
-            eprintln!("Starting the bundled brain on {addr}. It stops when this run ends.");
+            eprintln!("正在 {addr} 上启动内置大脑。它会在本次运行结束时停止。");
             let token = owner::random_hex()?;
             let started = StartedBrain::start(command(&python, addr, &token), addr, wait)?;
             Ok(Ensured {
@@ -257,9 +257,9 @@ pub fn ensure_with(url: &str, exe: &Path, wait: Duration, launcher: Option<Strin
 
 /// The hint added to "cannot reach the brain" when this client did not
 /// start one (no bundled brain next to it, or a brain that stopped).
-pub const START_HINT: &str = "Start the brain first: run freefall-brain.cmd in another terminal and leave it open, \
-     or start Freefall from the Start menu. If you pass --brain with another port, give the brain the same port \
-     (freefall-brain.cmd --port N).";
+pub const START_HINT: &str = "请先启动大脑：在另一个终端中运行 freefall-brain.cmd 并保持其打开，\
+     或从开始菜单启动 Freefall。如果你用 --brain 指定了其他端口，请让大脑使用相同的端口\
+     （freefall-brain.cmd --port N）。";
 
 #[cfg(test)]
 mod tests {
@@ -351,7 +351,7 @@ mod tests {
             .err()
             .unwrap();
         assert!(
-            err.starts_with("cannot start the bundled brain (freefall-no-such-python):"),
+            err.starts_with("无法启动内置大脑（freefall-no-such-python）："),
             "{err}"
         );
     }
@@ -370,14 +370,14 @@ mod tests {
         let addr = free_addr();
         let err = StartedBrain::start(cmd, addr, START_WAIT).err().unwrap();
         assert!(
-            err.starts_with(&format!("the brain exited (exit code 3) before it listened on {addr}.")),
+            err.starts_with(&format!("大脑在 {addr} 上监听之前就退出了（退出码 3）。")),
             "{err}"
         );
         assert!(
-            err.contains("\nbrain: ModuleNotFoundError: No module named freefall"),
+            err.contains("\n大脑：ModuleNotFoundError: No module named freefall"),
             "{err}"
         );
-        assert!(err.contains("\nbrain: brain python: test"), "{err}");
+        assert!(err.contains("\n大脑：brain python: test"), "{err}");
     }
 
     #[cfg(unix)]
@@ -387,8 +387,8 @@ mod tests {
         let err = StartedBrain::start(sh("exec sleep 30"), free_addr(), Duration::from_millis(500))
             .err()
             .unwrap();
-        assert!(err.contains("did not listen"), "{err}");
-        assert!(err.ends_with("It printed nothing."), "{err}");
+        assert!(err.contains("监听"), "{err}");
+        assert!(err.ends_with("它没有输出任何内容。"), "{err}");
         assert!(start.elapsed() < Duration::from_secs(10), "stopped, not waited out");
     }
 
@@ -431,7 +431,7 @@ mod tests {
         };
         assert_eq!(
             why,
-            "the brain exited (exit code 4) during the run. Its output:\nbrain: error: boom"
+            "大脑在运行期间退出了（退出码 4）。它的输出：\n大脑：error: boom"
         );
     }
 }

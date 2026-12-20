@@ -142,12 +142,12 @@ fn runner_distinguishes_a_connection_check_from_an_unfinished_request() {
     args.seconds = 0;
     assert!(request(&args).is_ok());
     args.text = Some("show me a dry run".into());
-    assert_eq!(request(&args).unwrap_err(), "timed out before the task ended");
+    assert_eq!(request(&args).unwrap_err(), "任务结束前已超时");
 
     // A typed click has no pointer. The brain stops this instant task before it can act.
     args.text = Some("click".into());
     args.seconds = 5;
-    assert_eq!(request(&args).unwrap_err(), "task stopped");
+    assert_eq!(request(&args).unwrap_err(), "任务已停止");
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn a_bare_run_says_it_was_a_connection_check() {
     );
     // No request, no frame: nothing was captured.
     assert!(
-        !out.iter().any(|l| l.starts_with("capture") || l.contains("frame")),
+        !out.iter().any(|l| l.starts_with("捕获") || l.contains("frame")),
         "{out:?}"
     );
 }
@@ -198,8 +198,8 @@ fn a_refused_first_capture_leaves_a_line() {
         freefall_client_core::runner::RunHooks::fake(),
         |l| out.push(l),
     );
-    assert!(out.iter().any(|l| l == "first capture sent no frame"), "{out:?}");
-    assert!(out.iter().any(|l| l == "capture: no frame: NoTargetWindow"), "{out:?}");
+    assert!(out.iter().any(|l| l == "首次捕获未发送任何帧"), "{out:?}");
+    assert!(out.iter().any(|l| l == "捕获: no frame: NoTargetWindow"), "{out:?}");
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn runner_takes_the_largest_seconds_without_overflowing() {
     let mut a = freefall_client_core::runner::parse_args(&args).unwrap();
     a.seconds = u64::MAX;
     let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
-    assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
+    assert!(out.iter().any(|l| l.starts_with("发言：")), "{out:?}");
 }
 
 #[test]
@@ -233,10 +233,10 @@ fn the_binaries_runner_finishes_the_demo() {
     .collect();
     let a = freefall_client_core::runner::parse_args(&args).unwrap();
     let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
-    assert!(out[0].starts_with("session s_"), "{out:?}");
-    assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
+    assert!(out[0].starts_with("会话 s_"), "{out:?}");
+    assert!(out.iter().any(|l| l.starts_with("发言：")), "{out:?}");
     assert!(
-        !out.iter().any(|l| l.contains("ok=false") || l.contains("timed out")),
+        !out.iter().any(|l| l.contains("成功=false") || l.contains("任务结束前已超时")),
         "{out:?}"
     );
 }
@@ -274,8 +274,8 @@ fn the_runner_stops_on_escape_twice_from_the_monitor() {
         }),
     };
     let out = freefall_client_core::runner::run_with("freefall-test/0.1", &a, fakes::backends(None).0, hooks).unwrap();
-    assert!(out.iter().any(|l| l == "stopped: Esc pressed twice"), "{out:?}");
-    assert!(!out.iter().any(|l| l.contains("timed out")), "{out:?}");
+    assert!(out.iter().any(|l| l == "已停止：连按了两次 Esc"), "{out:?}");
+    assert!(!out.iter().any(|l| l.contains("任务结束前已超时")), "{out:?}");
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn the_brain_this_launch_started_proves_its_owner_token_before_any_frame() {
         |l| out.push(l),
     )
     .unwrap();
-    assert!(out.iter().any(|l| l.starts_with("brain verified")), "{out:?}");
+    assert!(out.iter().any(|l| l.starts_with("大脑已验证")), "{out:?}");
 
     // The wrong token: the brain cannot prove it, so the run stops before any frame.
     let (backends, h) = fakes::backends(None);
@@ -390,7 +390,7 @@ fn a_brain_this_launch_did_not_start_is_named_unverified() {
     let out = freefall_client_core::runner::run("freefall-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(
         out.iter()
-            .any(|l| l == &format!("{} at {}", freefall_client_core::runner::NOT_VERIFIED, b.url)),
+            .any(|l| l == &format!("{}（{}）", freefall_client_core::runner::NOT_VERIFIED, b.url)),
         "{out:?}"
     );
 }

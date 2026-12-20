@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 rem Freefall (the Start menu entry): start the bundled brain in its own window
 rem unless one already answers, then ask for tasks and run each one with the
 rem Windows client in its default mode, dry-run: nothing is clicked or typed.
@@ -9,8 +10,8 @@ title Freefall
 set "HERE=%~dp0"
 set "CLIENT=%HERE%bin\freefall-windows.exe"
 
-echo Windows preview: Freefall plans each task and shows what it would do.
-echo It does not click or type yet.
+echo Windows 预览版：Freefall 会规划每个任务并展示它将要做什么。
+echo 它暂不会点击或输入。
 echo.
 
 rem Is a brain answering? --fake: fake backends, so the check installs no
@@ -46,7 +47,7 @@ rem Mac app). The check below waits for that proof, not for any reply.
 for /f "delims=" %%t in ('call "%MISSING%" -I -B -c "import secrets; print(secrets.token_hex(32))"') do set "FREEFALL_OWNER_TOKEN=%%t"
 if not defined FREEFALL_OWNER_TOKEN goto no_token
 set "FREEFALL_OWNER_BRAIN=ws://127.0.0.1:8765/v1/session"
-echo Starting the Freefall brain in its own window...
+echo 正在单独的窗口中启动 Freefall 大脑……
 rem --only-named-hosted: a key in the environment alone never picks a hosted
 rem safety checker or speech-to-text (as the client's own brain start).
 start "Freefall brain" /min "%HERE%freefall-brain.cmd" --only-named-hosted
@@ -54,39 +55,38 @@ for /l %%i in (1,1,60) do (
   timeout /t 1 /nobreak >nul
   "%CLIENT%" --fake >nul 2>&1 && goto ready
 )
-echo The brain did not answer within a minute. Open the "Freefall brain"
-echo window on the taskbar to see why.
+echo 大脑在一分钟内没有响应。请打开任务栏上的 "Freefall brain"
+echo 窗口查看原因。
 pause
 exit /b 1
 
 :other_freefall
-echo Freefall is already running: its brain serves only the Freefall that
-echo started it. Close the "Freefall brain" window on the taskbar (and the
-echo other Freefall window), then start Freefall again.
+echo Freefall 已在运行：它的大脑只服务启动它的那个 Freefall。请关闭任务栏上的
+echo "Freefall brain" 窗口（以及另一个 Freefall 窗口），然后重新启动 Freefall。
 goto stop
 
 :no_token
-echo Freefall cannot start its brain: the bundled Python made no owner token:
+echo Freefall 无法启动它的大脑：内置 Python 没有生成 owner token：
 echo   "%MISSING%"
-echo Reinstall Freefall to put it back.
+echo 请重新安装 Freefall 以恢复它。
 goto stop
 
 :no_client
-echo Freefall cannot start: the Windows client is missing:
+echo Freefall 无法启动：Windows 客户端缺失：
 echo   "%CLIENT%"
-echo Reinstall Freefall to put it back.
+echo 请重新安装 Freefall 以恢复它。
 goto stop
 
 :client_failed
-echo Freefall cannot start: the Windows client exited with code %CODE%:
+echo Freefall 无法启动：Windows 客户端以代码 %CODE% 退出：
 echo   "%CLIENT%"
-echo Run that file in a terminal to see the error, or reinstall Freefall.
+echo 请在终端中运行该文件以查看错误，或重新安装 Freefall。
 goto stop
 
 :missing
-echo Freefall cannot start its brain: this file is missing:
+echo Freefall 无法启动它的大脑：此文件缺失：
 echo   "%MISSING%"
-echo Reinstall Freefall to put it back.
+echo 请重新安装 Freefall 以恢复它。
 goto stop
 
 :stop
@@ -94,13 +94,13 @@ pause
 exit /b 1
 
 :ready
-echo Freefall is ready. Esc twice stops a task.
-echo The brain keeps running in its own window; close that window to stop it.
+echo Freefall 已就绪。连按两次 Esc 可停止任务。
+echo 大脑会在单独的窗口中持续运行；关闭该窗口即可停止它。
 echo.
 
 :ask
 set "TASK="
-set /p "TASK=What should Freefall do? "
+set /p "TASK=Freefall 要做什么？ "
 if not defined TASK goto ask
 rem Delayed expansion keeps & | < > ^ in the task as text; quotes are dropped
 rem so the task stays one argument.

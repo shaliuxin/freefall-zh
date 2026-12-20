@@ -35,24 +35,24 @@ pub trait Transport {
 pub fn loopback_addr(url: &str) -> Result<SocketAddr, String> {
     let rest = url
         .strip_prefix("ws://")
-        .ok_or("only ws:// to a local brain is supported")?;
+        .ok_or("仅支持通过 ws:// 连接到本机大脑")?;
     let (authority, path) = rest
         .split_once('/')
         .map(|(a, p)| (a, format!("/{p}")))
         .unwrap_or((rest, String::new()));
     if path != SESSION_PATH {
-        return Err(format!("brain URL must end in {SESSION_PATH}"));
+        return Err(format!("大脑 URL 必须以 {SESSION_PATH} 结尾"));
     }
     if authority.contains('@') {
-        return Err("no credentials in the brain URL".into());
+        return Err("大脑 URL 中不得包含凭据".into());
     }
     let addrs: Vec<SocketAddr> = authority
         .to_socket_addrs()
-        .map_err(|e| format!("bad brain address: {e}"))?
+        .map_err(|e| format!("大脑地址有误：{e}"))?
         .collect();
-    let addr = addrs.first().copied().ok_or("bad brain address")?;
+    let addr = addrs.first().copied().ok_or("大脑地址有误")?;
     if !addrs.iter().all(|a| a.ip().is_loopback()) {
-        return Err("the brain must be on this machine (loopback)".into());
+        return Err("大脑必须位于本机（回环地址）".into());
     }
     Ok(addr)
 }
@@ -72,7 +72,7 @@ fn deadline_after(timeout: Duration) -> Instant {
 /// The reader thread is gone without saying why (it always sends one last
 /// message before it exits), so the stream cannot be trusted to have ended.
 fn reader_gone() -> io::Error {
-    io::Error::other("stopped without an end of stream")
+    io::Error::other("流未正常结束就停止了")
 }
 
 /// The brain socket's bytes, read by a thread of their own.
@@ -159,7 +159,7 @@ impl Pipe {
                     ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => ErrorKind::Other,
                     kind => kind,
                 };
-                self.err = Some(io::Error::new(kind, format!("brain socket reader: {e}")));
+                self.err = Some(io::Error::new(kind, format!("大脑套接字读取线程：{e}")));
             }
         }
     }
@@ -224,11 +224,11 @@ pub struct WsTransport {
 impl WsTransport {
     pub fn connect(url: &str, timeout: Duration) -> Result<Self, String> {
         let addr = loopback_addr(url)?;
-        let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
+        let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("无法连接到本机大脑：{e}"))?;
         stream.set_nodelay(true).ok();
         let mut pipe = Pipe::new(stream).map_err(|e| e.to_string())?;
         pipe.block_until = Some(deadline_after(timeout));
-        let (mut ws, _resp) = tungstenite::client::client(url, pipe).map_err(|e| format!("handshake failed: {e}"))?;
+        let (mut ws, _resp) = tungstenite::client::client(url, pipe).map_err(|e| format!("握手失败：{e}"))?;
         ws.get_mut().block_until = None;
         Ok(WsTransport { ws, close_reason: None })
     }
@@ -298,10 +298,10 @@ pub fn mem_pair() -> (MemTransport, MemTransport) {
 
 impl Transport for MemTransport {
     fn send_text(&mut self, text: String) -> Result<(), String> {
-        self.tx.send(Incoming::Text(text)).map_err(|_| "peer gone".into())
+        self.tx.send(Incoming::Text(text)).map_err(|_| "对端已断开".into())
     }
     fn send_binary(&mut self, bytes: Vec<u8>) -> Result<(), String> {
-        self.tx.send(Incoming::Binary(bytes)).map_err(|_| "peer gone".into())
+        self.tx.send(Incoming::Binary(bytes)).map_err(|_| "对端已断开".into())
     }
     fn recv(&mut self, timeout: Duration) -> Result<Option<Incoming>, String> {
         match self.rx.recv_timeout(timeout) {
@@ -355,7 +355,7 @@ mod tests {
             pipe.wait(Duration::from_millis(100));
             let e = pipe.read(&mut [0u8; 8]).unwrap_err();
             assert_eq!(e.kind(), ErrorKind::Other, "{kind:?}");
-            assert!(e.to_string().starts_with("brain socket reader:"), "{e}");
+            assert!(e.to_string().starts_with("大脑套接字读取线程："), "{e}");
         }
         // Any other kind is kept, so tungstenite still reads a reset after a
         // close as the connection closing.
@@ -363,14 +363,14 @@ mod tests {
         pipe.wait(Duration::from_millis(100));
         let e = pipe.read(&mut [0u8; 8]).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::ConnectionReset);
-        assert!(e.to_string().starts_with("brain socket reader:"), "{e}");
+        assert!(e.to_string().starts_with("大脑套接字读取线程："), "{e}");
     }
 
     #[test]
     fn a_reader_that_stops_without_a_word_is_an_error_not_a_clean_end() {
         let mut pipe = pipe_fed_by(drop);
         let e = pipe.read(&mut [0u8; 8]).unwrap_err();
-        assert!(e.to_string().contains("brain socket reader"), "{e}");
+        assert!(e.to_string().contains("大脑套接字读取线程"), "{e}");
         let mut waited = pipe_fed_by(drop);
         waited.wait(Duration::from_millis(100));
         assert!(waited.read(&mut [0u8; 8]).is_err());

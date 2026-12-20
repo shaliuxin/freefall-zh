@@ -114,17 +114,17 @@ pub fn recipient(spec: &str, base_url: &dyn Fn(&str) -> Option<String>) -> Optio
     if let Some(label) = self_hosted(&vendor) {
         return match base_url(&vendor).filter(|u| !u.trim().is_empty()) {
             Some(url) if is_loopback(host(url.trim())) => None,
-            Some(url) => Some(format!("the {label} server at {}", host(url.trim()))),
+            Some(url) => Some(format!("{} 上的 {label} 服务器", host(url.trim()))),
             // Ollama, LM Studio, vLLM and Nemotron default to this computer.
             None if vendor != "openai-compatible" => None,
-            None => Some(format!("the {label} server set in the brain's config")),
+            None => Some(format!("大脑配置中设置的 {label} 服务器")),
         };
     }
     let Some(company) = company(&vendor) else {
         return Some(vendor); // unknown here: say what the brain said
     };
     match model_company(rest) {
-        Some(routed) if routed != company => Some(format!("{company} ({routed} model)")),
+        Some(routed) if routed != company => Some(format!("{company}（{routed} 模型）")),
         _ => Some(company.into()),
     }
 }
@@ -133,7 +133,7 @@ pub fn recipient(spec: &str, base_url: &dyn Fn(&str) -> Option<String>) -> Optio
 /// goes to that machine before any model sees it.
 pub fn brain_recipient(brain_url: &str) -> Option<String> {
     let host = host(brain_url.trim());
-    (!host.is_empty() && !is_loopback(host)).then(|| format!("the brain at {host}"))
+    (!host.is_empty() && !is_loopback(host)).then(|| format!("位于 {host} 的大脑"))
 }
 
 /// `FREEFALL_<VENDOR>_BASE_URL` from this environment: what a brain
@@ -160,14 +160,14 @@ fn recipients_with_jobs(
         created.stt.as_deref().map(Some)
     };
     let jobs = [
-        ("planner", created.provider.as_deref().map(Some)),
-        ("safety check", created.decider.as_deref().map(Some)),
-        ("speech-to-text", stt),
+        ("规划器", created.provider.as_deref().map(Some)),
+        ("安全检查", created.decider.as_deref().map(Some)),
+        ("语音转文字", stt),
     ];
     let mut to: Vec<(String, Vec<&'static str>)> = Vec::new();
     for (job, spec) in jobs {
         let name = match spec {
-            None => "an unknown service".to_string(),
+            None => "未知服务".to_string(),
             Some(spec) => match spec.and_then(|s| recipient(s, base_url)) {
                 Some(name) => name,
                 None => continue,
@@ -194,13 +194,12 @@ pub fn recipients(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<St
 pub fn line(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>) -> String {
     let to = recipients_with_jobs(created, base_url);
     if to.is_empty() {
-        return "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer"
-            .into();
+        return "托管服务：无，大脑的规划器、安全检查和语音转文字都保留在本机".into();
     }
-    let parts: Vec<String> = to.iter().map(|(n, js)| format!("{n} ({})", js.join(", "))).collect();
+    let parts: Vec<String> = to.iter().map(|(n, js)| format!("{n}（{}）", js.join("、"))).collect();
     format!(
-        "hosted services the brain sends screen, text or audio to: {}",
-        parts.join("; ")
+        "大脑发送屏幕、文字或音频到的托管服务：{}",
+        parts.join("；")
     )
 }
 
@@ -234,8 +233,7 @@ mod tests {
         );
         assert_eq!(
             line(&c, &none),
-            "hosted services the brain sends screen, text or audio to: Anthropic (planner); \
-             OpenAI (safety check, speech-to-text)"
+            "大脑发送屏幕、文字或音频到的托管服务：Anthropic（规划器）；OpenAI（安全检查、语音转文字）"
         );
     }
 
@@ -259,10 +257,10 @@ mod tests {
         old.voice_local = None;
         assert_eq!(
             line(&old, &none),
-            "hosted services the brain sends screen, text or audio to: an unknown service (speech-to-text)"
+            "大脑发送屏幕、文字或音频到的托管服务：未知服务（语音转文字）"
         );
         old.voice_local = Some(true);
-        assert!(line(&old, &none).starts_with("hosted services: none"));
+        assert!(line(&old, &none).starts_with("托管服务：无"));
     }
 
     #[test]
@@ -270,12 +268,12 @@ mod tests {
         let c = created("ollama:qwen2.5vl:7b", "local", "openai:gpt-4o-mini-transcribe", true);
         assert_eq!(
             line(&c, &none),
-            "hosted services: none, the brain's planner, safety check and speech-to-text stay on this computer"
+            "托管服务：无，大脑的规划器、安全检查和语音转文字都保留在本机"
         );
         let off = created("openrouter:google/gemini-3.1-flash-lite", "local", "off", false);
         assert_eq!(
             line(&off, &none),
-            "hosted services the brain sends screen, text or audio to: OpenRouter (Google model) (planner)"
+            "大脑发送屏幕、文字或音频到的托管服务：OpenRouter（Google 模型）（规划器）"
         );
     }
 
@@ -284,7 +282,7 @@ mod tests {
         assert_eq!(recipient("openai:gpt-6-luna", &none).as_deref(), Some("OpenAI"));
         assert_eq!(
             recipient("structured:openrouter:google/gemini-2.5-flash", &none).as_deref(),
-            Some("OpenRouter (Google model)")
+            Some("OpenRouter（Google 模型）")
         );
         assert_eq!(
             recipient("jev:openrouter:typesafe/jev-1.14", &none).as_deref(),
@@ -309,11 +307,11 @@ mod tests {
         assert_eq!(recipient("vllm:x", &v6), None);
         assert_eq!(
             recipient("nemotron", &lan).as_deref(),
-            Some("the Nemotron server at gpu-box.lan")
+            Some("gpu-box.lan 上的 Nemotron 服务器")
         );
         assert_eq!(
             recipient("openai-compatible:x", &none).as_deref(),
-            Some("the OpenAI-compatible server set in the brain's config")
+            Some("大脑配置中设置的 OpenAI-compatible 服务器")
         );
     }
 
@@ -321,7 +319,7 @@ mod tests {
     fn a_brain_on_another_machine_is_a_recipient() {
         assert_eq!(
             brain_recipient("ws://gpu-box.lan:8765/v1/session").as_deref(),
-            Some("the brain at gpu-box.lan")
+            Some("位于 gpu-box.lan 的大脑")
         );
         assert_eq!(brain_recipient("ws://127.0.0.1:8765/v1/session"), None);
         assert_eq!(brain_recipient("ws://[::1]:8765/v1/session"), None);

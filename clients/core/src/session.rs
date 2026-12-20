@@ -289,6 +289,19 @@ impl<T: Transport> Client<T> {
         self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
     }
 
+    /// Sends an envelope under an arbitrary event name, with this session's
+    /// id and timestamp (the desktop pet sends `input.audio.end`, which
+    /// `send_text` cannot express).
+    pub fn send_event(&mut self, kind: &str, data: &impl Serialize) -> Result<(), String> {
+        self.send(kind, data)
+    }
+
+    /// Sends one raw binary frame over this session's connection (the desktop
+    /// pet's microphone audio). The frame keeps its own media header.
+    pub fn send_media(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        self.t.send_binary(bytes)
+    }
+
     /// Capture and send one frame if the scope allows it, then the target's
     /// element table (Private mode). Returns whether a frame was sent.
     pub fn capture_once(&mut self) -> Result<bool, String> {

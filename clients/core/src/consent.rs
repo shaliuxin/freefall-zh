@@ -71,10 +71,10 @@ impl Gate {
     fn remember(&self, accepted: BTreeSet<String>) -> Result<(), String> {
         let Some(path) = &self.path else { return Ok(()) };
         if let Some(dir) = path.parent() {
-            create_private_dir(dir).map_err(|e| format!("cannot keep the consent in {}: {e}", dir.display()))?;
+            create_private_dir(dir).map_err(|e| format!("无法把同意记录保存到 {}：{e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(&Stored { accepted }).expect("a set of strings serializes");
-        std::fs::write(path, text).map_err(|e| format!("cannot keep the consent in {}: {e}", path.display()))
+        std::fs::write(path, text).map_err(|e| format!("无法把同意记录保存到 {}：{e}", path.display()))
     }
 
     /// Ok once the user accepted every name in `recipients` (now or on an
@@ -87,31 +87,31 @@ impl Gate {
             .filter(|r| !before.as_ref().is_some_and(|a| a.contains(*r)))
             .collect();
         if before.is_some() && new.is_empty() {
-            output("consent: accepted on an earlier run for these recipients".into());
+            output("同意：这些接收方在此前某次运行中已接受".into());
             output_sharing(&self.sharing, output);
             return Ok(());
         }
         let whom = if recipients.is_empty() {
-            "the brain on this computer; it names no hosted service".to_string()
+            "本机的大脑；未涉及任何托管服务".to_string()
         } else {
             recipients.join(", ")
         };
         if self.yes {
-            output(format!("consent: accepted with --yes for {whom}"));
+            output(format!("同意：已通过 --yes 接受 {whom}"));
         } else {
             let changed = if before.is_some() {
                 let names: Vec<&str> = new.iter().map(|s| s.as_str()).collect();
                 format!(
-                    " The recipients changed since you last accepted: {} is new.",
+                    "接收方自你上次接受后已变化：{} 是新增的。",
                     names.join(", ")
                 )
             } else {
                 String::new()
             };
             let question = format!(
-                "Freefall sends your screen, the text you type and the text of the app you use to {whom}, \
-                 while this run lasts.{changed} No screen is sent before you accept. \
-                 Press Enter to accept, or type n and Enter to stop: "
+                "Freefall 会在本次运行期间，把你的屏幕、你输入的文字以及你所用应用的文字发送给 {whom}。\
+                 {changed}在你接受之前不会发送任何屏幕内容。\
+                 按回车键接受，或输入 n 后按回车停止："
             );
             let answer = (self.ask)(&question);
             let yes = answer.as_deref().is_some_and(|a| {
@@ -120,14 +120,13 @@ impl Gate {
             });
             if !yes {
                 return Err(match answer {
-                    None => "no screen sent: Freefall needs your yes before the first frame, and no one could \
-                             answer (no terminal). Run it in a terminal, or add --yes to accept the recipients \
-                             it names."
+                    None => "未发送屏幕：Freefall 需要你在首帧之前给出肯定答复，但无人能作答（无终端）。\
+                             请在终端中运行，或添加 --yes 以接受它列出的接收方。"
                         .into(),
-                    Some(_) => "no screen sent: you did not accept".into(),
+                    Some(_) => "未发送屏幕：你未接受".into(),
                 });
             }
-            output(format!("consent: accepted for {whom}"));
+            output(format!("同意：已接受 {whom}"));
         }
         let mut accepted = before.unwrap_or_default();
         accepted.extend(recipients.iter().cloned());
@@ -226,19 +225,19 @@ mod tests {
         let (mut g, asked) = gate(&path, false, &[Some("\n"), Some("")]);
         g.check(&names(&["Anthropic"]), &mut |l| out.push(l)).unwrap();
         assert_eq!(asked.borrow().len(), 1);
-        assert!(asked.borrow()[0].contains("to Anthropic"), "{:?}", asked.borrow());
+        assert!(asked.borrow()[0].contains("Anthropic"), "{:?}", asked.borrow());
         // The same set on a later run: no question.
         g.check(&names(&["Anthropic"]), &mut |l| out.push(l)).unwrap();
         assert_eq!(asked.borrow().len(), 1);
         // A hosted safety check adds OpenAI: ask again, naming what is new.
         g.check(&names(&["Anthropic", "OpenAI"]), &mut |l| out.push(l)).unwrap();
         assert_eq!(asked.borrow().len(), 2);
-        assert!(asked.borrow()[1].contains("OpenAI is new"), "{:?}", asked.borrow());
+        assert!(asked.borrow()[1].contains("新增"), "{:?}", asked.borrow());
         // A subset of what was accepted is covered.
         g.check(&names(&["OpenAI"]), &mut |l| out.push(l)).unwrap();
         assert_eq!(asked.borrow().len(), 2);
-        assert!(out[0].starts_with("consent: accepted for Anthropic"), "{out:?}");
-        assert!(out[1].contains("earlier run"), "{out:?}");
+        assert!(out[0].starts_with("同意：已接受 Anthropic"), "{out:?}");
+        assert!(out[1].contains("此前某次运行"), "{out:?}");
         let stored = std::fs::read_to_string(&path).unwrap();
         assert!(stored.contains("Anthropic") && stored.contains("OpenAI"), "{stored}");
         #[cfg(unix)]
@@ -256,9 +255,9 @@ mod tests {
         let path = d.join(FILE);
         let (mut g, _) = gate(&path, false, &[None, Some("n\n")]);
         let err = g.check(&names(&["OpenAI"]), &mut |_| {}).unwrap_err();
-        assert!(err.starts_with("no screen sent") && err.contains("--yes"), "{err}");
+        assert!(err.starts_with("未发送屏幕") && err.contains("--yes"), "{err}");
         let err = g.check(&names(&["OpenAI"]), &mut |_| {}).unwrap_err();
-        assert_eq!(err, "no screen sent: you did not accept");
+        assert_eq!(err, "未发送屏幕：你未接受");
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -269,7 +268,7 @@ mod tests {
         let path = d.join(FILE);
         let (mut g, asked) = gate(&path, false, &[None]);
         assert!(g.check(&[], &mut |_| {}).is_err());
-        assert!(asked.borrow()[0].contains("names no hosted service"));
+        assert!(asked.borrow()[0].contains("托管服务"));
         let (mut g, _) = gate(&path, false, &[Some("y\n")]);
         g.check(&[], &mut |_| {}).unwrap();
         let (mut g, asked) = gate(&path, false, &[]);
@@ -286,7 +285,7 @@ mod tests {
         let mut out = Vec::new();
         g.check(&names(&["Google"]), &mut |l| out.push(l)).unwrap();
         assert!(asked.borrow().is_empty());
-        assert_eq!(out, ["consent: accepted with --yes for Google"]);
+        assert_eq!(out, ["同意：已通过 --yes 接受 Google"]);
         let (mut g, asked) = gate(&path, false, &[]);
         g.check(&names(&["Google"]), &mut |_| {}).unwrap();
         assert!(asked.borrow().is_empty());
@@ -316,14 +315,14 @@ mod tests {
         let path = d.join(FILE);
         let mut out = Vec::new();
         let (g, asked) = gate(&path, false, &[None, Some("")]);
-        let mut g = g.sharing("Freefall is sharing your full screen".into());
+        let mut g = g.sharing("Freefall 正在分享你的完整屏幕".into());
         assert!(g.check(&names(&["OpenAI"]), &mut |l| out.push(l)).is_err());
         assert!(out.is_empty(), "{out:?}");
-        assert!(asked.borrow()[0].contains("No screen is sent before you accept"));
+        assert!(asked.borrow()[0].contains("在你接受之前不会发送任何屏幕内容"));
         g.check(&names(&["OpenAI"]), &mut |l| out.push(l)).unwrap();
         assert_eq!(
             out,
-            ["consent: accepted for OpenAI", "Freefall is sharing your full screen"]
+            ["同意：已接受 OpenAI", "Freefall 正在分享你的完整屏幕"]
         );
         let _ = std::fs::remove_dir_all(&d);
     }

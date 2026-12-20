@@ -25,6 +25,7 @@ pub mod brain;
 pub mod frame;
 pub mod hooks;
 pub mod keys;
+pub mod pet;
 pub mod uia;
 pub mod winlist;
 
@@ -45,14 +46,14 @@ pub const CLIENT_NAME: &str = concat!(
 /// Shown before the first frame: what is shared, with whom, and how to stop.
 pub fn disclosure(a: &Args) -> String {
     let what = match &a.private {
-        Some(name) => format!("only the windows of {name} (Private mode)"),
-        None => "your full screen (display 1)".into(),
+        Some(name) => format!("仅 {name} 的窗口（隐私模式）"),
+        None => "你的完整屏幕（显示器 1）".into(),
     };
     format!(
-        "Freefall is sharing {what} with the brain at {} until this run ends. \
-         Windows draws a yellow border around what is shared. Press Esc twice to stop everything. \
-         Esc twice may not reach Freefall while a window running as administrator has focus; \
-         click another window first, or close this terminal to stop.",
+        "Freefall 正在把 {what} 分享给 {} 处的大脑，直到本次运行结束。\
+         Windows 会在被共享的内容周围绘制黄色边框。连按两次 Esc 可停止一切。\
+         当以管理员身份运行的窗口获得焦点时，连按两次 Esc 可能无法到达 Freefall；\
+         请先点击其他窗口，或关闭此终端以停止。",
         a.brain
     )
 }
@@ -88,7 +89,7 @@ fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
     let mut started = ensured.started;
     if let Some(b) = &started {
         for note in b.notes() {
-            eprintln!("brain: {note}");
+            eprintln!("大脑：{note}");
         }
     }
     // The brain may listen on the next free port (another program held the asked one).
@@ -123,7 +124,7 @@ fn run_real(a: &Args, print: impl FnMut(String)) -> Result<(), String> {
 /// "cannot reach the brain" alone does not say what to do: add how to start
 /// one. Only for a brain this run did not start.
 pub fn explain(error: String) -> String {
-    if error.starts_with("cannot reach the brain:") {
+    if error.starts_with("无法连接到本机大脑：") {
         format!("{error}\n{}", brain::START_HINT)
     } else {
         error
@@ -156,7 +157,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
         consent: Some(Gate::terminal(a.yes)),
         owner_token,
     };
-    Err("the real Windows backends run on Windows only; use --fake here".into())
+    Err("真正的 Windows 后端只能在 Windows 上运行；此处请使用 --fake".into())
 }
 
 #[cfg(test)]
@@ -172,24 +173,24 @@ mod tests {
     #[test]
     fn the_disclosure_names_what_is_shared() {
         let full = runner::parse_args(&["--fake".to_string()]).unwrap();
-        assert!(disclosure(&full).contains("full screen"));
-        assert!(disclosure(&full).contains("Esc twice"));
+        assert!(disclosure(&full).contains("完整屏幕"));
+        assert!(disclosure(&full).contains("连按两次 Esc"));
         assert!(
-            disclosure(&full).contains("running as administrator has focus"),
+            disclosure(&full).contains("以管理员身份运行"),
             "the hooks' known gap is said"
         );
         let private = runner::parse_args(&["--private".to_string(), "notepad".to_string()]).unwrap();
-        assert!(disclosure(&private).contains("only the windows of notepad"));
+        assert!(disclosure(&private).contains("仅 notepad 的窗口"));
     }
 
     #[test]
     fn a_refused_brain_says_how_to_start_one() {
-        let refused = "cannot reach the brain: connection refused (os error 10061)".to_string();
+        let refused = "无法连接到本机大脑：connection refused (os error 10061)".to_string();
         let explained = explain(refused.clone());
         assert!(explained.starts_with(&refused));
         assert!(explained.contains("freefall-brain.cmd"), "{explained}");
         assert!(explained.contains("--port"), "{explained}");
-        let other = "handshake failed: bad response".to_string();
+        let other = "握手失败：bad response".to_string();
         assert_eq!(explain(other.clone()), other);
     }
 
@@ -199,7 +200,7 @@ mod tests {
         assert!(
             real(&runner::parse_args(&[]).unwrap(), None, |_| {})
                 .unwrap_err()
-                .contains("Windows only")
+                .contains("Windows")
         );
     }
 }
