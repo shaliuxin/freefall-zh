@@ -237,7 +237,7 @@ fn xvfb_end_to_end() {
         let out = runner::run_with(freefall_linux::CLIENT_NAME, &args, real.backends, hooks).unwrap();
         drop(brain.stdin.take());
         let _ = brain.wait();
-        assert!(out[0].starts_with("session "), "{out:?}");
-        assert!(!out.iter().any(|l| l.contains("timed out")), "{out:?}");
+        assert!(out[0].starts_with("会话 "), "{out:?}");
+        assert!(!out.iter().any(|l| l.contains("任务结束前已超时")), "{out:?}");
     }
 }
