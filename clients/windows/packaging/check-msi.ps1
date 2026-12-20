@@ -116,6 +116,17 @@ Write-Host "Start menu: Freefall -> $($Link.TargetPath)"
 # script stays ASCII-only on purpose).
 $PetWant = Join-Path $InstallDir "bin\freefall-pet.exe"
 $MenuDir = Split-Path -LiteralPath $Shortcut
+# --- DIAGNOSTIC (temporary, root-cause hunt): show every .lnk the installer
+# put in the Start menu, with the exact bytes of its file name, so a missing or
+# mangled pet entry is visible in the CI log. Remove once fixed. ---
+Write-Host "DIAG MenuDir=$MenuDir"
+foreach ($f in @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk)) {
+  $sc = New-Object -ComObject WScript.Shell
+  $lnk = $sc.CreateShortcut($f.FullName)
+  $hex = [BitConverter]::ToString([Text.Encoding]::Unicode.GetBytes($f.Name))
+  Write-Host "DIAG lnk Name=[$($f.Name)] NameUtf16Hex=$hex Target=[$($lnk.TargetPath)]"
+}
+# --- END DIAGNOSTIC ---
 $PetLinks = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
   Where-Object { (New-Object -ComObject WScript.Shell).CreateShortcut($_.FullName).TargetPath -eq $PetWant })
 if ($PetLinks.Count -ne 1) { throw "expected one Start menu entry for the pet, found $($PetLinks.Count)" }
