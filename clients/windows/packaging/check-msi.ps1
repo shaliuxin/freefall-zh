@@ -124,7 +124,10 @@ foreach ($f in @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk)) {
   $sc = New-Object -ComObject WScript.Shell
   $lnk = $sc.CreateShortcut($f.FullName)
   $hex = [BitConverter]::ToString([Text.Encoding]::Unicode.GetBytes($f.Name))
-  Write-Host "DIAG lnk Name=[$($f.Name)] NameUtf16Hex=$hex Target=[$($lnk.TargetPath)]"
+  $len = $f.Length
+  $head = "EMPTY"
+  if ($len -gt 0) { try { $head = [BitConverter]::ToString([IO.File]::ReadAllBytes($f.FullName)[0..([Math]::Min(15, $len - 1))]) } catch { $head = "READ-ERR" } }
+  Write-Host "DIAG lnk Name=[$($f.Name)] NameUtf16Hex=$hex Len=$len Head=$head Target=[$($lnk.TargetPath)] Args=[$($lnk.Arguments)] WorkDir=[$($lnk.WorkingDirectory)]"
 }
 # --- END DIAGNOSTIC ---
 $PetLinks = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
