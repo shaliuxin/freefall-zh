@@ -261,8 +261,10 @@ if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
 foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd")) {
   $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
-  if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
-  [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
+  # 汉化版启动脚本含中文提示（freefall.cmd 第 2 行 chcp 65001 使其正确显示），
+  # 允许非 ASCII；写出用 UTF-8 无 BOM + CRLF：cmd 在 LF-only 文件里会丢 goto 标签，
+  # UTF-8 无 BOM 避免 cmd 把 BOM 当命令执行。
+  [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
 }
 Copy-Item -LiteralPath (Join-Path $Root "LICENSE") -Destination (Join-Path $Stage "LICENSE.txt")
 # The installer's license page needs RTF: the LICENSE text, escaped, one
