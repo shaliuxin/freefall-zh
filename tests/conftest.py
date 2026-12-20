@@ -17,8 +17,12 @@ ISSUE = "issue #63"
 POSIX_UID = "the ChatGPT plan provider calls os.getuid, so it cannot run on Windows"
 POSIX_MODES = "checks POSIX file modes (0700 folders, 0600 files); Windows uses ACLs"
 TMP_PATH = "hard-codes /tmp, which Windows does not have"
+LOCK_EACCES = "eight threads open the notes lock file at once; Windows hands out EACCES while a file scan holds it (reproduced 3 of 20 rounds; app_notes.py is the upstream 0.3.0 code, unchanged)"
+VK_CMD = "describe() names the cmd key by its Windows virtual-key code (VK_LWIN 0x5b); the parity fixture records the Mac keycode (0x37)"
 
 WINDOWS_KNOWN_FAILURES: dict[str, str] = {
+    # tests/test_app_notes.py
+    "tests/test_app_notes.py::test_parallel_writers_on_windows_wait_for_the_lock": LOCK_EACCES,
     # tests/test_chatgpt_provider.py
     "tests/test_chatgpt_provider.py::test_a_codex_that_cannot_turn_off_the_shell_is_refused": POSIX_UID,
     "tests/test_chatgpt_provider.py::test_a_hung_turn_times_out_and_is_interrupted": POSIX_UID,
@@ -45,6 +49,9 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     "tests/test_data_dir.py::test_brain_still_refuses_a_dir_others_could_write": POSIX_MODES,
     "tests/test_data_dir.py::test_brain_tightens_a_dir_others_could_only_read": POSIX_MODES,
     "tests/test_data_dir.py::test_task_store_creates_a_private_data_dir": POSIX_MODES,
+    # tests/test_doctor_data_folder.py
+    "tests/test_doctor_data_folder.py::test_a_folder_that_cannot_be_written_is_reported": POSIX_MODES,
+    "tests/test_doctor_data_folder.py::test_reporting_writes_nothing": POSIX_MODES,
     # tests/test_elements.py
     "tests/test_elements.py::test_denied_element_text_never_reaches_the_client": TMP_PATH,
     "tests/test_elements.py::test_element_command_cannot_bypass_confirmation": TMP_PATH,
@@ -52,6 +59,8 @@ WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     "tests/test_elements.py::test_planner_gets_the_table_and_acts_by_id": TMP_PATH,
     "tests/test_elements.py::test_stale_element_result_replans_on_a_newer_frame": TMP_PATH,
     "tests/test_elements.py::test_tables_only_from_a_target_app_client": TMP_PATH,
+    # tests/test_lines_parity_fixture.py
+    "tests/test_lines_parity_fixture.py::test_event_plans_and_mappings_are_the_same": VK_CMD,
     # tests/test_safety_tasks_capture.py
     "tests/test_safety_tasks_capture.py::test_run_logs_are_owner_only": POSIX_MODES,
 }

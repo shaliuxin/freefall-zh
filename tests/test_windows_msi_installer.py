@@ -155,9 +155,9 @@ def test_the_build_pins_the_ui_extension_and_passes_the_license():
 
 
 def test_no_new_program_ships_for_the_start_menu():
-    # The only program the build copies in is the client; cmd.exe runs the launchers.
+    # The programs the build copies in are the client and the desktop pet; cmd.exe runs the launchers.
     copied = re.findall(r"Copy-Item -LiteralPath \(Join-Path [^)]*\"([^\"]+\.exe)\"\)", SCRIPT)
-    assert copied == ["clients\\target\\release\\freefall-windows.exe"]
+    assert copied == ["clients\\target\\release\\freefall-windows.exe", "clients\\target\\release\\freefall-pet.exe"]
     assert 'foreach ($Launcher in @("freefall.cmd", "freefall-brain.cmd", "bin\\freefall-brain.cmd"))' in SCRIPT
     assert '($Text -replace "`r?`n", "`r`n")' in SCRIPT, "launchers are written with CRLF"
 
@@ -184,7 +184,7 @@ def test_freefall_brain_cmd_works_by_name_from_path():
         '"bin\\freefall-brain.cmd"',
         '[Environment]::GetEnvironmentVariable("Path", "Machine")',
         "& where.exe $Name",
-        '@("freefall-brain.cmd", "freefall-windows.exe")',
+        '@("freefall-brain.cmd", "freefall-windows.exe", "freefall-pet.exe")',
         'cmd.exe /d /c "freefall-brain.cmd --help"',
         "$env:Path = $OldPath",
         # Public #1131: bin\ is on the machine PATH and gone after uninstall;
@@ -199,7 +199,9 @@ def test_freefall_brain_cmd_works_by_name_from_path():
 
 
 def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
-    assert START.isascii()
+    # The localized launcher carries Chinese prompts; line 2 switches the console
+    # code page to UTF-8 so cmd.exe shows them (UTF-8 without BOM, CRLF ends).
+    assert "chcp 65001 >nul" in START
     lines = [ln.strip() for ln in START.splitlines() if not ln.strip().lower().startswith(("rem", "echo"))]
     body = "\n".join(lines)
     # Start the brain only when no brain answers the connection check. The
@@ -214,8 +216,8 @@ def test_the_launcher_starts_the_brain_once_and_runs_tasks_in_dry_run():
     probes = re.findall(r'"%CLIENT%"[^\n]*>nul', body)
     assert len(probes) == 2 and all("--fake" in p for p in probes), probes
     # Says plainly, before anything, that the Windows preview does not act yet.
-    notice = START.index("It does not click or type yet.")
-    assert notice < START.index('"%CLIENT%"') and "plans each task and shows what it would do" in START
+    notice = START.index("它暂不会点击或输入。")
+    assert notice < START.index('"%CLIENT%"') and "会规划每个任务并展示它将要做什么" in START
     assert 'start "Freefall brain" /min "%HERE%freefall-brain.cmd" --only-named-hosted' in body
     # A typed task stays text: delayed expansion, quotes dropped, one argument.
     assert "setlocal EnableDelayedExpansion" in body and 'set "TASK=!TASK:"=!"' in body
@@ -247,7 +249,7 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     script = START.replace(r"bin\freefall-windows.exe", r"bin\freefall-windows.cmd")
     script = script.replace('"%CLIENT%" --fake', 'call "%CLIENT%" --fake')
     script = script.replace('start "Freefall brain" /min "%HERE%', 'call "%HERE%')
-    script = script.replace('set /p "TASK=What should Freefall do? "', "echo TASK-PROMPT& exit /b 0")
+    script = script.replace('set /p "TASK=Freefall 要做什么？ "', "echo TASK-PROMPT& exit /b 0")
     # The owner token comes from the bundled Python; the stand-in prints a fixed one.
     token_call = 'call "%MISSING%" -I -B -c "import secrets; print(secrets.token_hex(32))"'
     assert token_call in script
@@ -257,7 +259,7 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     def run(codes, default=0, *, client=True, brain=True, python=True, env=None):
         here = tmp_path / f"case {len(list(tmp_path.iterdir()))}" / "Free fall (x86) & co"
         (here / "bin").mkdir(parents=True)
-        (here / "freefall.cmd").write_text(script, encoding="ascii")
+        (here / "freefall.cmd").write_text(script, encoding="utf-8")
         if client:
             (here / "bin/freefall-windows.cmd").write_text(_FAKE_CLIENT, encoding="ascii")
         for i, code in enumerate(codes, 1):
@@ -276,6 +278,9 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            # The launcher's "chcp 65001" makes the child write UTF-8; decoding
+            # it with the locale code page would garble the Chinese prompts.
+            encoding="utf-8",
             timeout=120,
             env=None if env is None else {**os.environ, **env},
         )
@@ -288,19 +293,19 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
 
     def stopped(result, *named):
         code, out, _, started = result
-        assert code == 1 and "Freefall is ready" not in out and "TASK-PROMPT" not in out and not started, out
+        assert code == 1 and "已就绪" not in out and "TASK-PROMPT" not in out and not started, out
         for text in named:
             assert text in out, (text, out)
 
     client = "Free fall (x86) & co\\bin\\freefall-windows.cmd"
-    stopped(run([], client=False), "client is missing", client)
-    stopped(run([2]), "code 2:", client)
-    stopped(run([-1073741515]), "code -1073741515:", client)
+    stopped(run([], client=False), "Windows 客户端缺失", client)
+    stopped(run([2]), "以代码 2 退出", client)
+    stopped(run([-1073741515]), "以代码 -1073741515 退出", client)
     # Another Freefall's brain answers and serves only its own Freefall (exit 3):
     # say so at once instead of starting a brain that cannot get the port.
-    stopped(run([3]), "Freefall is already running", '"Freefall brain" window')
+    stopped(run([3]), "Freefall 已在运行", '"Freefall brain" 窗口')
     # An ERRORLEVEL variable in the environment must not stand in for the code.
-    stopped(run([2], env={"ERRORLEVEL": "0"}), "code 2:", client)
+    stopped(run([2], env={"ERRORLEVEL": "0"}), "以代码 2 退出", client)
     # A token left in the environment is cleared: only the fresh one reaches the brain.
     code, _, _, started = run([1, 0], env={"FREEFALL_OWNER_TOKEN": "stale" * 8})
     assert code == 0 and started
@@ -309,11 +314,11 @@ def test_the_launcher_stops_when_the_client_fails_and_never_says_ready(tmp_path)
     # Unchanged: a brain that answers is reused without its files; one that
     # starts is waited for, through a crash on a retry; 61 probes then stop.
     code, out, probes, started = run([0], brain=False, python=False)
-    assert code == 0 and "Freefall is ready" in out and "TASK-PROMPT" in out and probes == 1 and not started
+    assert code == 0 and "已就绪" in out and "TASK-PROMPT" in out and probes == 1 and not started
     code, out, probes, started = run([1, -1073741819])
-    assert code == 0 and "Freefall is ready" in out and probes == 3 and started
+    assert code == 0 and "已就绪" in out and probes == 3 and started
     code, out, probes, started = run([], default=1)
-    assert code == 1 and "within a minute" in out and "Freefall is ready" not in out and probes == 61 and started
+    assert code == 1 and "一分钟内没有响应" in out and "已就绪" not in out and probes == 61 and started
 
 
 def test_ci_and_release_install_check_and_remove_the_msi():
