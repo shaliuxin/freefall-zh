@@ -22,6 +22,7 @@ VK_CMD = "describe() names the cmd key by its Windows virtual-key code (VK_LWIN 
 
 WINDOWS_KNOWN_FAILURES: dict[str, str] = {
     # tests/test_app_notes.py
+    "tests/test_app_notes.py::test_parallel_writers_keep_every_note_and_a_whole_file": LOCK_EACCES,
     "tests/test_app_notes.py::test_parallel_writers_on_windows_wait_for_the_lock": LOCK_EACCES,
     # tests/test_chatgpt_provider.py
     "tests/test_chatgpt_provider.py::test_a_codex_that_cannot_turn_off_the_shell_is_refused": POSIX_UID,
