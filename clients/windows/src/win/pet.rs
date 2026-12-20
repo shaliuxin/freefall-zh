@@ -13,6 +13,13 @@
 //! 安全默认：会话用 `ClientConfig::new` 的 DryRun 模式（与 CLI 一致）——大脑
 //! 规划但不执行，配合 fakes 后端与 ConfirmPolicy::Deny 双保险；桌宠本身从不
 //! 截屏、不点击、不输入。
+//!
+//! 本模块是 FFI 密集区：10 个 `unsafe fn`（WndProc、GDI/注册表/事件封装）体内
+//! 直接调用 Win32 API，触发 2024 edition 的 `unsafe_op_in_unsafe_fn` 警告；
+//! 该 lint 对此类模块是误报级噪音，统一在此允许（不逐个包 unsafe 块以免引入
+//! `unused_unsafe` 新警告）。
+
+#![allow(unsafe_op_in_unsafe_fn)]
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -222,7 +229,6 @@ struct Gfx {
     height: usize,
     scale: f64, // dpi/96
     memdc: HDC,
-    font: HGDIOBJ,        // 徽章 10.5pt
     bubble_font: HGDIOBJ, // 气泡 13.5pt
     /// 文字 scratch：不透明黑底 + 白字，通道值即覆盖度。
     scratch_dc: HDC,
@@ -246,17 +252,15 @@ impl Gfx {
                 return None;
             }
             let (_sdib, scratch_bits) = create_dib_32(scratch_dc, width, height)?;
-            let font = make_font(10.5, scale);
             let bubble_font = make_font(13.5, scale);
             // 徽章字体选入 scratch_dc，供 TextOutW/测量用。
-            SelectObject(scratch_dc, font);
+            SelectObject(scratch_dc, make_font(10.5, scale));
             Some(Gfx {
                 bits,
                 width,
                 height,
                 scale,
                 memdc,
-                font,
                 bubble_font,
                 scratch_dc,
                 scratch_bits,
@@ -481,8 +485,9 @@ fn another_instance_running() -> bool {
             Ok(h) => h,
             Err(_) => return false, // 拿不到互斥量也继续（不因单实例机制挡住使用）
         };
-        // 泄漏句柄以保活（进程退出时系统回收）。
-        std::mem::forget(mutex);
+        // 泄漏句柄以保活（进程退出时系统回收）。HANDLE 是 Copy，forget 无意义，
+        // 用 `let _` 显式丢弃即可——句柄从不 CloseHandle，进程存活期间一直有效。
+        let _ = mutex;
         GetLastError().0 == 183 // ERROR_ALREADY_EXISTS
     }
 }
@@ -545,7 +550,7 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     LRESULT(0)
                 }
                 IDT_CLICK => {
-                    KillTimer(Some(hwnd), IDT_CLICK);
+                    let _ = KillTimer(Some(hwnd), IDT_CLICK);
                     show_panel();
                     LRESULT(0)
                 }
@@ -616,7 +621,7 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDBLCLK => {
-            KillTimer(Some(hwnd), IDT_CLICK);
+            let _ = KillTimer(Some(hwnd), IDT_CLICK);
             ui(|u| u.suppress_up = true);
             toggle_voice();
             LRESULT(0)
@@ -627,7 +632,7 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         windows::Win32::UI::WindowsAndMessaging::WM_COMMAND => {
             let id = wparam.0 & 0xFFFF;
-            if id >= MENU_BASE && id < MENU_BASE + 5 {
+            if (MENU_BASE..MENU_BASE + 5).contains(&id) {
                 handle_menu(MenuAction::from_id(id - MENU_BASE));
                 LRESULT(0)
             } else {
@@ -656,8 +661,8 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_DESTROY => {
-            KillTimer(Some(hwnd), IDT_ANIM);
-            KillTimer(Some(hwnd), IDT_SHOWPOLL);
+            let _ = KillTimer(Some(hwnd), IDT_ANIM);
+            let _ = KillTimer(Some(hwnd), IDT_SHOWPOLL);
             QUIT.store(true, Ordering::Relaxed);
             PostQuitMessage(0);
             LRESULT(0)
@@ -708,7 +713,7 @@ fn handle_menu(action: MenuAction) {
             position_pet(pet_hwnd(), x, y);
         }
         MenuAction::HidePet => {
-            unsafe { ShowWindow(pet_hwnd(), SW_HIDE) };
+            unsafe { let _ = ShowWindow(pet_hwnd(), SW_HIDE); };
         }
         MenuAction::Quit => {
             QUIT.store(true, Ordering::Relaxed);
@@ -868,7 +873,7 @@ fn show_panel() {
             ph,
             windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0x0004 | 0x0010),
         );
-        ShowWindow(hwnd, SW_SHOW);
+        let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         let edit = edit_hwnd();
         if !edit.0.is_null() {
@@ -884,7 +889,7 @@ fn hide_panel() {
             return;
         }
         if IsWindowVisible(hwnd).as_bool() {
-            ShowWindow(hwnd, SW_HIDE);
+            let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
 }
@@ -953,12 +958,10 @@ fn show_pet_menu(hwnd: HWND) {
 /// 把 &str 转成 PCWSTR：宽串泄漏保活（用于静态名称——类名、注册表键、
 /// 互斥量/事件名、菜单文字；`w!` 宏只接受字面量，const &str 走这里）。
 fn pw(s: &str) -> PCWSTR {
-    unsafe {
-        let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
-        let ptr = wide.as_ptr();
-        std::mem::forget(wide);
-        PCWSTR(ptr)
-    }
+    let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+    let ptr = wide.as_ptr();
+    std::mem::forget(wide);
+    PCWSTR(ptr)
 }
 
 fn show_bubble(text: &str) {
@@ -988,7 +991,7 @@ fn show_bubble(text: &str) {
         );
         // 触发重绘（文字在 WM_PAINT 画）。InvalidateRect 在 Gdi 模块。
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, true);
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), IDT_BUBBLE, 5000, None);
     }
 }
@@ -1097,8 +1100,8 @@ unsafe extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER => {
             if wparam.0 == IDT_BUBBLE {
-                KillTimer(Some(hwnd), IDT_BUBBLE);
-                ShowWindow(hwnd, SW_HIDE);
+                let _ = KillTimer(Some(hwnd), IDT_BUBBLE);
+                let _ = ShowWindow(hwnd, SW_HIDE);
                 LRESULT(0)
             } else {
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1119,7 +1122,7 @@ unsafe extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
             if !wide.is_empty() {
                 let _ = TextOutW(hdc, 8, 8, &wide);
             }
-            EndPaint(hwnd, &mut ps);
+            let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_DESTROY => {
@@ -1199,10 +1202,10 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                 // ② 底座圆（r27）+ 环描边。
                 let base_cov = edge_coverage(cd - 27.0, feather);
                 if base_cov > 0.0 {
-                    out = blend(out, 0x00FFFFFF, base_cov as f32 * 0.55);
+                    out = blend(out, 0x00FFFFFF, base_cov * 0.55);
                     let ring_cov = edge_coverage((cd - 27.0).abs() - 0.6, feather);
                     if ring_cov > 0.0 {
-                        out = blend(out, argb(ring), ring_cov as f32);
+                        out = blend(out, argb(ring), ring_cov);
                     }
                 }
 
@@ -1212,7 +1215,7 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                         let r = 11.0 * k * s_mul;
                         let cov = edge_coverage((cd - r).abs() - lw * 0.5 * k, feather);
                         if cov > 0.0 {
-                            out = blend(out, argb(ring), cov as f32 * alpha as f32);
+                            out = blend(out, argb(ring), cov * alpha as f32);
                         }
                     }
                 }
@@ -1225,7 +1228,7 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                         let alpha = 0.5 * (1.0 - b0 / 0.6);
                         let cov = edge_coverage((cd - r).abs() - lw * 0.5, feather);
                         if cov > 0.0 {
-                            out = blend(out, argb(0x1FA971), cov as f32 * alpha as f32);
+                            out = blend(out, argb(0x1FA971), cov * alpha as f32);
                         }
                     }
                 }
@@ -1239,7 +1242,7 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                 if fill_cov > 0.0 {
                     let gt = ((bx + by) / 56.0).clamp(0.0, 1.0);
                     let fg = gradient_color(state, gt);
-                    out = blend(out, argb(fg), fill_cov as f32);
+                    out = blend(out, argb(fg), fill_cov);
 
                     if thinking {
                         let phase = (t % 1.1) / 1.1;
@@ -1265,13 +1268,13 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                     let hd = (q - 1.0) * 3.0;
                     let hcov = edge_coverage(hd * k * scale, feather);
                     if hcov > 0.0 {
-                        out = blend(out, 0x00FFFFFF, hcov as f32 * 0.35);
+                        out = blend(out, 0x00FFFFFF, hcov * 0.35);
                     }
 
                     // 描边（白@0.95）。
                     let stroke_cov = edge_coverage(d_phys.abs() - 0.8 * k * scale, feather);
                     if stroke_cov > 0.0 {
-                        out = blend(out, 0x00FFFFFF, stroke_cov as f32 * 0.95);
+                        out = blend(out, 0x00FFFFFF, stroke_cov * 0.95);
                     }
 
                     // 字形。
@@ -1290,17 +1293,17 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                     let pd = round_rect_sd(wx, wy, 62.0, bcy, hw, hh, hh);
                     let pcov = edge_coverage(pd * scale, feather);
                     if pcov > 0.0 {
-                        out = blend(out, 0x00FFFFFF, pcov as f32 * 0.8);
+                        out = blend(out, 0x00FFFFFF, pcov * 0.8);
                         let stroke = edge_coverage((pd * scale).abs() - 0.25 * scale, feather);
                         if stroke > 0.0 {
-                            out = blend(out, 0x0015171C, stroke as f32 * 0.16);
+                            out = blend(out, 0x0015171C, stroke * 0.16);
                         }
                     }
                     let dot_cx = 62.0 - hw + 10.75;
                     let dd = (wx - dot_cx).hypot(wy - bcy);
                     let dcov = edge_coverage((dd - 2.75) * scale, feather);
                     if dcov > 0.0 {
-                        out = blend(out, argb(state.badge_color()), dcov as f32);
+                        out = blend(out, argb(state.badge_color()), dcov);
                     }
                 }
 
@@ -1355,7 +1358,7 @@ fn blend_badge_text(gfx: &Gfx, state: &PetState, hovering: bool) {
             for rx in 0..region_w {
                 let cov = crate::pet::glyph_coverage(scratch[base + rx]);
                 if cov > 0.0 {
-                    bits[base + rx] = blend(bits[base + rx], 0x00FFFFFF, cov as f32);
+                    bits[base + rx] = blend(bits[base + rx], 0x00FFFFFF, cov);
                 }
             }
         }
@@ -1487,7 +1490,7 @@ fn poll_show_event(hwnd: HWND) {
         let ev = windows::Win32::Foundation::HANDLE(h as *mut _);
         let r: WAIT_EVENT = WaitForSingleObject(ev, 0);
         if r.0 == WAIT_OBJECT_0.0 {
-            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let _ = ResetEvent(ev);
         }
     }
@@ -1595,7 +1598,7 @@ fn ensure_connected(
     cfg.confirm = ConfirmPolicy::Deny;
     cfg.owner_token = owner_token.clone();
     let mut client = Client::new(cfg, transport, backends);
-    client.start(Duration::from_secs(10)).map_err(|e| e)?;
+    client.start(Duration::from_secs(10))?;
     Ok(client)
 }
 

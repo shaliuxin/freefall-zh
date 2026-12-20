@@ -94,8 +94,6 @@ impl PetState {
             PetState::Error => "出错了".into(),
             PetState::Done => "已完成".into(),
         })
-        .map(Some)
-        .unwrap_or(None)
     }
 
     /// The badge's dot color: the same as the ring, as on macOS.
@@ -260,10 +258,10 @@ pub fn blend(dst: Pixel, fg: Pixel, src_a: f32) -> Pixel {
         v.round().clamp(0.0, 255.0) as u8
     };
     let out_a_u8 = (out_a * 255.0).round().clamp(0.0, 255.0) as u32;
-    ((out_a_u8 << 24)
+    (out_a_u8 << 24)
         | ((mix(dr, fr) as u32) << 16)
         | ((mix(dg, fg_) as u32) << 8)
-        | mix(db, fb) as u32)
+        | mix(db, fb) as u32
 }
 
 /// 边缘抗锯齿覆盖度：有符号距离 `d`（负=内部）经羽化 `feather` 平滑到 0..1。
@@ -472,7 +470,7 @@ mod tests {
         // 半透明底上再叠半透明：alpha 是 source-over，不是恒满。
         let twice = blend(blend(0x0000_0000, 0xFFFF_0000, 0.5), 0x8000_00FF, 0.5);
         let (_, _, _, a2) = split(twice);
-        assert!(a2 >= 190 && a2 <= 193, "0.5+0.5·0.5=0.75→191，got {a2}");
+        assert!((190..=193).contains(&a2), "0.5+0.5·0.5=0.75→191，got {a2}");
     }
 
     #[test]
