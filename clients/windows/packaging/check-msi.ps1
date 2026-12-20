@@ -10,8 +10,8 @@
   - the Start menu entry "Freefall" points at freefall.cmd in the install folder;
   - the installed files are there, and the installed brain imports, with the
     parts of pywin32 that mcp uses;
-  - bin\ is on the machine PATH, and freefall-brain.cmd and freefall-windows.exe
-    found by name there are the installed ones;
+  - bin\ is on the machine PATH, and freefall-brain.cmd, freefall-windows.exe
+    and freefall-pet.exe found by name there are the installed ones;
   - removing it takes away the entry, the Start menu entry, the folder and the
     PATH entry.
   Both msiexec logs are written next to the MSI.
@@ -65,7 +65,7 @@ if ($Entry.Publisher -ne "Freefall") { throw "Apps and features: publisher '$($E
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("freefall.cmd", "freefall-brain.cmd", "bin\freefall-brain.cmd", "bin\freefall-windows.exe", "bin\freefall-pet.exe", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 
@@ -86,7 +86,7 @@ Push-Location -LiteralPath $env:TEMP
 $OldPath = $env:Path
 $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
 try {
-  foreach ($Name in @("freefall-brain.cmd", "freefall-windows.exe")) {
+  foreach ($Name in @("freefall-brain.cmd", "freefall-windows.exe", "freefall-pet.exe")) {
     $Found = @(& where.exe $Name 2>$null)
     if ($LASTEXITCODE -ne 0 -or -not $Found) { throw "$Name is not on PATH after install" }
     $Want = Join-Path $BinDir $Name

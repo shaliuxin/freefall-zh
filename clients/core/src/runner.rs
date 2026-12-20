@@ -609,10 +609,7 @@ mod tests {
         let got = brain.join().unwrap();
         assert_eq!(got.frames, 0, "{out:?}");
         assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE]);
-        assert!(
-            out.iter().any(|l| l.starts_with("已连接，未发送屏幕")),
-            "{out:?}"
-        );
+        assert!(out.iter().any(|l| l.starts_with("已连接，未发送屏幕")), "{out:?}");
         assert!(asked.borrow().is_empty(), "nothing to consent to");
     }
 

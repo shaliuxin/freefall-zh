@@ -79,12 +79,7 @@ impl StartedBrain {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| {
-                format!(
-                    "无法启动内置大脑（{}）：{e}",
-                    cmd.get_program().to_string_lossy()
-                )
-            })?;
+            .map_err(|e| format!("无法启动内置大脑（{}）：{e}", cmd.get_program().to_string_lossy()))?;
         let output = Arc::new(Mutex::new(Vec::new()));
         let mut readers = Vec::new();
         if let Some(out) = child.stdout.take() {
@@ -429,9 +424,6 @@ mod tests {
             assert!(Instant::now() < deadline, "the stand-in brain should exit");
             std::thread::sleep(Duration::from_millis(100));
         };
-        assert_eq!(
-            why,
-            "大脑在运行期间退出了（退出码 4）。它的输出：\n大脑：error: boom"
-        );
+        assert_eq!(why, "大脑在运行期间退出了（退出码 4）。它的输出：\n大脑：error: boom");
     }
 }

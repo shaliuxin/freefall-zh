@@ -236,7 +236,8 @@ fn the_binaries_runner_finishes_the_demo() {
     assert!(out[0].starts_with("会话 s_"), "{out:?}");
     assert!(out.iter().any(|l| l.starts_with("发言：")), "{out:?}");
     assert!(
-        !out.iter().any(|l| l.contains("成功=false") || l.contains("任务结束前已超时")),
+        !out.iter()
+            .any(|l| l.contains("成功=false") || l.contains("任务结束前已超时")),
         "{out:?}"
     );
 }

@@ -101,10 +101,7 @@ impl Gate {
         } else {
             let changed = if before.is_some() {
                 let names: Vec<&str> = new.iter().map(|s| s.as_str()).collect();
-                format!(
-                    "接收方自你上次接受后已变化：{} 是新增的。",
-                    names.join(", ")
-                )
+                format!("接收方自你上次接受后已变化：{} 是新增的。", names.join(", "))
             } else {
                 String::new()
             };
@@ -320,10 +317,7 @@ mod tests {
         assert!(out.is_empty(), "{out:?}");
         assert!(asked.borrow()[0].contains("在你接受之前不会发送任何屏幕内容"));
         g.check(&names(&["OpenAI"]), &mut |l| out.push(l)).unwrap();
-        assert_eq!(
-            out,
-            ["同意：已接受 OpenAI", "Freefall 正在分享你的完整屏幕"]
-        );
+        assert_eq!(out, ["同意：已接受 OpenAI", "Freefall 正在分享你的完整屏幕"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

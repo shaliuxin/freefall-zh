@@ -33,20 +33,18 @@ use freefall_client_core::safety::ConfirmPolicy;
 use freefall_client_core::transport::WsTransport;
 use freefall_client_core::{Client, ClientConfig};
 
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    COLORREF, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WAIT_OBJECT_0,
-    WAIT_EVENT, WPARAM,
+    COLORREF, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WAIT_EVENT, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, BI_RGB, BLENDFUNCTION, CLIP_DEFAULT_PRECIS, CreateSolidBrush, DIB_RGB_COLORS,
-    DEFAULT_CHARSET, FW_MEDIUM, HBRUSH, HDC, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, TRANSPARENT,
-    WHITE_BRUSH, BeginPaint, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteObject, EndPaint,
-    FillRect, GetStockObject, GetTextExtentPoint32W, SelectObject, SetBkMode, SetTextColor, TextOutW,
+    ANTIALIASED_QUALITY, BI_RGB, BLENDFUNCTION, BeginPaint, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection,
+    CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteObject, EndPaint, FW_MEDIUM, FillRect,
+    GetStockObject, GetTextExtentPoint32W, HBRUSH, HDC, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT, TextOutW, WHITE_BRUSH,
 };
 use windows::Win32::Media::Audio::{
-    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, IAudioCaptureClient, IAudioClient,
-    IMMDeviceEnumerator, eCapture, eConsole,
+    AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
+    eCapture, eConsole,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -54,24 +52,23 @@ use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_OPEN_CREATE_OPTIONS, REG_QWORD, RegCloseKey, RegCreateKeyExW,
     RegQueryValueExW, RegSetValueExW,
 };
-use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, ResetEvent, SetEvent, WaitForSingleObject,
-};
+use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, ResetEvent, SetEvent, WaitForSingleObject};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    GetCursorPos, GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible,
-    KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONQUESTION, MB_TOPMOST, MB_YESNO, MessageBoxW, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOW, SystemParametersInfoW, TRACK_POPUP_MENU_FLAGS, WNDCLASSEXW,
+    CS_DBLCLKS, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, GetCursorPos,
+    GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, KillTimer, LoadCursorW, MA_NOACTIVATE,
+    MB_ICONQUESTION, MB_TOPMOST, MB_YESNO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TRACK_POPUP_MENU_FLAGS, WNDCLASSEXW,
 };
+use windows::core::{PCWSTR, w};
 
 use crate::pet::{
-    MenuAction, PET_HEIGHT, PET_WIDTH, PetState, blend, drop_sd, edge_coverage, is_drag, pet_disclosure,
-    prepare_audio, round_rect_sd,
+    MenuAction, PET_HEIGHT, PET_WIDTH, PetState, blend, drop_sd, edge_coverage, is_drag, pet_disclosure, prepare_audio,
+    round_rect_sd,
 };
 
 // ---------------------------------------------------------------------------
@@ -279,15 +276,7 @@ unsafe fn create_dib_32(dc: HDC, w: usize, h: usize) -> Option<(HGDIOBJ, *mut u3
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB.0;
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-    let dib = CreateDIBSection(
-        Some(dc),
-        &bmi,
-        DIB_RGB_COLORS,
-        &mut bits,
-        None,
-        0,
-    )
-    .ok()?;
+    let dib = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
     if bits.is_null() {
         return None;
     }
@@ -362,16 +351,22 @@ pub fn run() -> i32 {
         let hinst = GetModuleHandleW(None).map(|h| HINSTANCE(h.0)).unwrap_or_default();
         register_class(hinst, PET_CLASS, CS_DBLCLKS, Some(pet_proc), WHITE_BRUSH);
         register_class(hinst, PANEL_CLASS, CS_DBLCLKS, Some(panel_proc), WHITE_BRUSH);
-        register_class(hinst, BUBBLE_CLASS, windows::Win32::UI::WindowsAndMessaging::WNDCLASS_STYLES(0), Some(bubble_proc), WHITE_BRUSH);
+        register_class(
+            hinst,
+            BUBBLE_CLASS,
+            windows::Win32::UI::WindowsAndMessaging::WNDCLASS_STYLES(0),
+            Some(bubble_proc),
+            WHITE_BRUSH,
+        );
     }
 
     unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        };
         // 面板：不透明弹出，可激活（要键盘焦点），不上任务栏。
         let _ = CreateWindowExW(
-            windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(
-                WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0,
-            ),
+            windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0),
             pw(PANEL_CLASS),
             PCWSTR::default(),
             windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(0), // 无 WS_VISIBLE：隐藏创建
@@ -409,7 +404,8 @@ pub fn run() -> i32 {
             pw(PET_CLASS),
             PCWSTR::default(),
             windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
-                windows::Win32::UI::WindowsAndMessaging::WS_POPUP.0 | windows::Win32::UI::WindowsAndMessaging::WS_VISIBLE.0,
+                windows::Win32::UI::WindowsAndMessaging::WS_POPUP.0
+                    | windows::Win32::UI::WindowsAndMessaging::WS_VISIBLE.0,
             ),
             0,
             0,
@@ -543,24 +539,22 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             SetTimer(Some(hwnd), IDT_SHOWPOLL, 200, None);
             LRESULT(0)
         }
-        windows::Win32::UI::WindowsAndMessaging::WM_TIMER => {
-            match wparam.0 {
-                IDT_ANIM => {
-                    render_frame(hwnd);
-                    LRESULT(0)
-                }
-                IDT_CLICK => {
-                    let _ = KillTimer(Some(hwnd), IDT_CLICK);
-                    show_panel();
-                    LRESULT(0)
-                }
-                IDT_SHOWPOLL => {
-                    poll_show_event(hwnd);
-                    LRESULT(0)
-                }
-                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        windows::Win32::UI::WindowsAndMessaging::WM_TIMER => match wparam.0 {
+            IDT_ANIM => {
+                render_frame(hwnd);
+                LRESULT(0)
             }
-        }
+            IDT_CLICK => {
+                let _ = KillTimer(Some(hwnd), IDT_CLICK);
+                show_panel();
+                LRESULT(0)
+            }
+            IDT_SHOWPOLL => {
+                poll_show_event(hwnd);
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        },
         windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN => {
             let (cx, cy) = cursor_pos();
             ui(|u| {
@@ -713,7 +707,9 @@ fn handle_menu(action: MenuAction) {
             position_pet(pet_hwnd(), x, y);
         }
         MenuAction::HidePet => {
-            unsafe { let _ = ShowWindow(pet_hwnd(), SW_HIDE); };
+            unsafe {
+                let _ = ShowWindow(pet_hwnd(), SW_HIDE);
+            };
         }
         MenuAction::Quit => {
             QUIT.store(true, Ordering::Relaxed);
@@ -1211,7 +1207,8 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
 
                 // ③ listening 双环 + ④ done burst（中心 = 盒中心）。
                 if listening {
-                    for (s_mul, lw, alpha) in [(1.0 + ring_pulse * 0.9, 1.6, 0.55), (1.3 + ring_pulse * 1.3, 1.2, 0.22)] {
+                    for (s_mul, lw, alpha) in [(1.0 + ring_pulse * 0.9, 1.6, 0.55), (1.3 + ring_pulse * 1.3, 1.2, 0.22)]
+                    {
                         let r = 11.0 * k * s_mul;
                         let cov = edge_coverage((cd - r).abs() - lw * 0.5 * k, feather);
                         if cov > 0.0 {
@@ -1337,7 +1334,11 @@ fn blend_badge_text(gfx: &Gfx, state: &PetState, hovering: bool) {
         let y0 = (text_cy - th as f64 / 2.0).round() as isize;
         let region_w = (tw as usize + 2).min(gfx.width);
         let region_h = (th as usize + 2).min(gfx.height);
-        if x0 < 0 || y0 < 0 || (x0 + region_w as isize) > gfx.width as isize || (y0 + region_h as isize) > gfx.height as isize {
+        if x0 < 0
+            || y0 < 0
+            || (x0 + region_w as isize) > gfx.width as isize
+            || (y0 + region_h as isize) > gfx.height as isize
+        {
             return;
         }
         let scratch = std::slice::from_raw_parts_mut(gfx.scratch_bits, gfx.width * gfx.height);
@@ -1583,7 +1584,11 @@ fn ensure_connected(
 ) -> Result<Client<WsTransport>, String> {
     // 每 5 次失败重新 ensure（可能大脑没起）。
     if failures % 5 == 0 {
-        let e = crate::brain::ensure(freefall_client_core::protocol::DEFAULT_BRAIN_URL, exe, Duration::from_secs(20))?;
+        let e = crate::brain::ensure(
+            freefall_client_core::protocol::DEFAULT_BRAIN_URL,
+            exe,
+            Duration::from_secs(20),
+        )?;
         if let Some(slot) = BRAIN.get() {
             let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
             drop(g.take());
@@ -1653,8 +1658,7 @@ fn mic_thread() {
             data3: 0x467C,
             data4: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E],
         };
-        let enumerator: Result<IMMDeviceEnumerator, windows::core::Error> =
-            CoCreateInstance(&clsid, None, CLSCTX_ALL);
+        let enumerator: Result<IMMDeviceEnumerator, windows::core::Error> = CoCreateInstance(&clsid, None, CLSCTX_ALL);
         let enumerator = match enumerator {
             Ok(e) => e,
             Err(_) => {
@@ -1731,7 +1735,10 @@ fn mic_thread() {
             let mut data: *mut u8 = std::ptr::null_mut();
             let mut num_frames = 0u32;
             let mut flags = 0u32;
-            if capture.GetBuffer(&mut data, &mut num_frames, &mut flags, None, None).is_err() {
+            if capture
+                .GetBuffer(&mut data, &mut num_frames, &mut flags, None, None)
+                .is_err()
+            {
                 errors += 1;
                 if errors > 50 {
                     break;
@@ -1744,7 +1751,10 @@ fn mic_thread() {
                 let byte_len = (num_frames * wfx.nBlockAlign as u32) as usize;
                 let bytes = std::slice::from_raw_parts(data, byte_len);
                 let pcm: Vec<i16> = match tag {
-                    1 => bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(),
+                    1 => bytes
+                        .chunks_exact(2)
+                        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                        .collect(),
                     3 => bytes
                         .chunks_exact(4)
                         .map(|b| {

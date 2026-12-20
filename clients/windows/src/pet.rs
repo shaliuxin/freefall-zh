@@ -52,12 +52,12 @@ impl PetState {
     pub fn ring(&self) -> u32 {
         match *self {
             // macOS `DesktopPet.swift`: .off 用 ink3（灰），.idle/.done 用 landed（绿）。
-            PetState::Disconnected => 0x8C919C, // ink3
+            PetState::Disconnected => 0x8C919C,          // ink3
             PetState::Idle | PetState::Done => 0x1FA971, // landed
             PetState::Connecting | PetState::Waiting | PetState::Paused => 0xF2A600, // hold
-            PetState::Unreachable | PetState::Error => 0xE3365A,                    // cutaway
-            PetState::Thinking => 0x5E9BFF,                                          // sky
-            PetState::Listening | PetState::Working(_) => 0xFF6233,                  // canopy
+            PetState::Unreachable | PetState::Error => 0xE3365A, // cutaway
+            PetState::Thinking => 0x5E9BFF,              // sky
+            PetState::Listening | PetState::Working(_) => 0xFF6233, // canopy
         }
     }
 
@@ -258,10 +258,7 @@ pub fn blend(dst: Pixel, fg: Pixel, src_a: f32) -> Pixel {
         v.round().clamp(0.0, 255.0) as u8
     };
     let out_a_u8 = (out_a * 255.0).round().clamp(0.0, 255.0) as u32;
-    (out_a_u8 << 24)
-        | ((mix(dr, fr) as u32) << 16)
-        | ((mix(dg, fg_) as u32) << 8)
-        | mix(db, fb) as u32
+    (out_a_u8 << 24) | ((mix(dr, fr) as u32) << 16) | ((mix(dg, fg_) as u32) << 8) | mix(db, fb) as u32
 }
 
 /// 边缘抗锯齿覆盖度：有符号距离 `d`（负=内部）经羽化 `feather` 平滑到 0..1。
@@ -361,10 +358,7 @@ mod tests {
     #[test]
     fn the_badges_are_the_chinese_ones() {
         assert_eq!(PetState::Idle.badge(false).as_deref(), Some("Freefall"));
-        assert_eq!(
-            PetState::Idle.badge(true).as_deref(),
-            Some("单击输入 · 双击语音")
-        );
+        assert_eq!(PetState::Idle.badge(true).as_deref(), Some("单击输入 · 双击语音"));
         assert_eq!(PetState::Listening.badge(false).as_deref(), Some("正在听…"));
         assert_eq!(PetState::Error.badge(false).as_deref(), Some("出错了"));
     }
@@ -389,10 +383,7 @@ mod tests {
     #[test]
     fn the_brains_waiting_label_maps_to_waiting() {
         // 大脑 dispatch.py 实发的是 "Waiting for you"，不是裸 "Waiting"。
-        assert_eq!(
-            PetState::from_label("Waiting for you"),
-            Some(PetState::Waiting)
-        );
+        assert_eq!(PetState::from_label("Waiting for you"), Some(PetState::Waiting));
         assert_eq!(PetState::from_label("Waiting"), Some(PetState::Waiting));
     }
 

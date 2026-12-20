@@ -197,10 +197,7 @@ pub fn line(created: &SessionCreated, base_url: &dyn Fn(&str) -> Option<String>)
         return "托管服务：无，大脑的规划器、安全检查和语音转文字都保留在本机".into();
     }
     let parts: Vec<String> = to.iter().map(|(n, js)| format!("{n}（{}）", js.join("、"))).collect();
-    format!(
-        "大脑发送屏幕、文字或音频到的托管服务：{}",
-        parts.join("；")
-    )
+    format!("大脑发送屏幕、文字或音频到的托管服务：{}", parts.join("；"))
 }
 
 #[cfg(test)]

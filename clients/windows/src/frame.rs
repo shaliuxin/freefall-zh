@@ -243,10 +243,7 @@ mod tests {
         assert_eq!(capture_unavailable(Some(7), Ok(true)), None);
         assert_eq!(capture_unavailable(None, Ok(true)), None);
         let off = capture_unavailable(Some(7), Ok(false)).unwrap();
-        assert!(
-            off.contains("在此会话中不可用") && off.contains("--fake"),
-            "{off}"
-        );
+        assert!(off.contains("在此会话中不可用") && off.contains("--fake"), "{off}");
         let why = capture_unavailable(Some(7), Err("Class not registered (0x80040154)".into())).unwrap();
         assert!(
             why.contains("0x80040154") && why.contains("检查失败") && !why.contains("1903"),

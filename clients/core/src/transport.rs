@@ -33,9 +33,7 @@ pub trait Transport {
 
 /// Parse `ws://HOST:PORT/v1/session` and refuse anything that is not loopback.
 pub fn loopback_addr(url: &str) -> Result<SocketAddr, String> {
-    let rest = url
-        .strip_prefix("ws://")
-        .ok_or("仅支持通过 ws:// 连接到本机大脑")?;
+    let rest = url.strip_prefix("ws://").ok_or("仅支持通过 ws:// 连接到本机大脑")?;
     let (authority, path) = rest
         .split_once('/')
         .map(|(a, p)| (a, format!("/{p}")))
