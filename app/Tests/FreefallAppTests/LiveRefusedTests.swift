@@ -56,6 +56,6 @@ import Testing
         let state = onboardingState()
         #expect(!OnboardingView(state: state, flow: .walked(to: .voice)).speechNote.contains("Live"))
         state.speechModel = "whisper:small"
-        #expect(OnboardingView(state: state, flow: .walked(to: .voice)).speechNote.contains("Live mode stays off"))
+        #expect(OnboardingView(state: state, flow: .walked(to: .voice)).speechNote.contains("Live 模式保持关闭"))
     }
 }

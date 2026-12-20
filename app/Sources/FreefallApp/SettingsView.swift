@@ -392,7 +392,7 @@ struct SettingsView: View {
                             .font(T.callout).foregroundStyle(P.ink2)
                         if let m = LocalSpeechModel.named(state.speechModel) {
                             // The model wins over this switch, so off here does not mean Live can start.
-                            Text("\(m.name) is picked below, in Speech recognition. Live mode stays off while it is, even with this switch off.")
+                            Text("下方「语音识别」中已选择 \(m.name)；此时 Live 模式保持关闭，即使此开关关闭也一样。")
                                 .font(T.callout).foregroundStyle(P.ink2)
                         }
                     }
