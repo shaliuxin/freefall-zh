@@ -13,13 +13,19 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <!-- Codepage="936" (GBK): the Start menu entry below is named "Freefall 桌宠"
+       and the exit page text mentions it. WiX 5's default MSI database code
+       page is 1252 (Latin-1), which cannot store the Chinese characters
+       (WIX0311); 936 can. The MSI engine converts the stored strings to
+       Unicode at install time, so the entry shows up correctly on any locale. -->
   <Package
       Name="Freefall"
       Manufacturer="Freefall"
       Version="$(var.Version)"
       UpgradeCode="8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
       Scope="perMachine"
-      Compressed="yes">
+      Compressed="yes"
+      Codepage="936">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Freefall is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -53,6 +59,11 @@
                   Description="Start the Freefall brain and give it tasks"
                   Target="[INSTALLFOLDER]freefall.cmd"
                   WorkingDirectory="INSTALLFOLDER" />
+        <Shortcut Id="FreefallPetStart"
+                  Name="Freefall 桌宠"
+                  Description="Start the Freefall desktop pet (needs the brain running)"
+                  Target="[INSTALLFOLDER]bin\freefall-pet.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
         <RegistryValue Root="HKCU" Key="Software\Freefall" Name="StartMenuEntry" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </StandardDirectory>
@@ -68,7 +79,7 @@
     <ui:WixUI Id="WixUI_Minimal" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <SetProperty Id="WIXUI_EXITDIALOGOPTIONALTEXT"
-                 Value="Freefall is installed in [INSTALLFOLDER]. Start it from the Start menu: Freefall."
+                 Value="Freefall is installed in [INSTALLFOLDER]. Start menu: Freefall (tasks) or Freefall 桌宠 (pet)."
                  After="CostFinalize"
                  Sequence="ui" />
   </Package>

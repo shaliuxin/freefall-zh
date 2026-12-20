@@ -42,6 +42,9 @@ def test_the_package_keeps_its_identity():
     assert pkg.get("UpgradeCode") == "8CE23E8A-4ACA-422D-93C7-FC73103F1D20"
     assert pkg.get("Scope") == "perMachine" and pkg.get("Name") == pkg.get("Manufacturer") == "Freefall"
     assert pkg.find(f"{W}MajorUpgrade") is not None
+    # WiX 5's default MSI database code page is 1252 (Latin-1), which cannot
+    # store the Chinese "桌宠" of the Start menu entry name (WIX0311); 936 can.
+    assert pkg.get("Codepage") == "936"
 
 
 def test_a_start_menu_entry_runs_the_launcher():
@@ -49,9 +52,15 @@ def test_a_start_menu_entry_runs_the_launcher():
     menu = [d for d in pkg.findall(f"{W}StandardDirectory") if d.get("Id") == "ProgramMenuFolder"]
     assert len(menu) == 1
     (comp,) = menu[0].findall(f"{W}Component")
-    (link,) = comp.findall(f"{W}Shortcut")
-    assert link.get("Name") == "Freefall" and link.get("Target") == "[INSTALLFOLDER]freefall.cmd"
+    links = {s.get("Name"): s for s in comp.findall(f"{W}Shortcut")}
+    # Two entries: the task launcher and the desktop pet (its own binary).
+    assert set(links) == {"Freefall", "Freefall 桌宠"}
+    link = links["Freefall"]
+    assert link.get("Target") == "[INSTALLFOLDER]freefall.cmd"
     assert link.get("WorkingDirectory") == "INSTALLFOLDER"
+    pet = links["Freefall 桌宠"]
+    assert pet.get("Target") == "[INSTALLFOLDER]bin\\freefall-pet.exe"
+    assert pet.get("WorkingDirectory") == "INSTALLFOLDER"
     key = comp.find(f"{W}RegistryValue")
     assert key.get("KeyPath") == "yes" and key.get("Root") == "HKCU"  # ICE43
     feature = pkg.find(f"{W}Feature")

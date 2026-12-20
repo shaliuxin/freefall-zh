@@ -111,6 +111,16 @@ $Want = Join-Path $InstallDir "freefall.cmd"
 if ($Link.TargetPath -ne $Want) { throw "the Start menu entry points at '$($Link.TargetPath)', expected '$Want'" }
 Write-Host "Start menu: Freefall -> $($Link.TargetPath)"
 
+# The desktop pet has its own Start menu entry next to the first one. Its file
+# name is Chinese, so find it by what it points at, not by file name (this
+# script stays ASCII-only on purpose).
+$PetWant = Join-Path $InstallDir "bin\freefall-pet.exe"
+$MenuDir = Split-Path -LiteralPath $Shortcut
+$PetLinks = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk |
+  Where-Object { (New-Object -ComObject WScript.Shell).CreateShortcut($_.FullName).TargetPath -eq $PetWant })
+if ($PetLinks.Count -ne 1) { throw "expected one Start menu entry for the pet, found $($PetLinks.Count)" }
+Write-Host "Start menu: pet -> $($PetLinks[0].Name) -> $($PetLinks[0].TargetPath)"
+
 $Python = Join-Path $InstallDir "brain\python\python.exe"
 & $Python -I -B -c "import freefall.cli, pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('installed brain imports')"
 if ($LASTEXITCODE -ne 0) { throw "the installed brain does not import" }
@@ -119,6 +129,9 @@ Write-Host "uninstall"
 Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $Logs 'uninstall.log')`"")
 if (Get-AppsEntry) { throw "Apps and features still lists Freefall after uninstall" }
 if (Test-Path -LiteralPath $Shortcut) { throw "the Start menu entry is still there after uninstall" }
+$PetLeft = @(Get-ChildItem -LiteralPath $MenuDir -Filter *.lnk -ErrorAction SilentlyContinue |
+  Where-Object { (New-Object -ComObject WScript.Shell).CreateShortcut($_.FullName).TargetPath -eq $PetWant })
+if ($PetLeft.Count) { throw "the pet Start menu entry is still there after uninstall" }
 if (Test-Path -LiteralPath $InstallDir) { throw "$InstallDir is still there after uninstall" }
 if ((Get-MachinePathEntries) -contains $BinDir) { throw "machine PATH still has $BinDir after uninstall" }
 Write-Host "install check: PASS"

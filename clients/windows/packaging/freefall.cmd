@@ -1,5 +1,18 @@
 @echo off
 chcp 65001 >nul
+rem On Chinese Windows (console code page 936), cmd.exe's batch parser loses
+rem sync with this UTF-8 file when the code page changes mid-run, and chops
+rem the Chinese lines below into fragments it tries to run. Restart once so
+rem the inner process starts with the console already on 65001 and parses
+rem this whole file as UTF-8 from the first byte.
+if "%~1"=="--_utf8" goto _main
+set "ERRORLEVEL="
+pushd "%~dp0"
+%ComSpec% /d /c freefall.cmd --_utf8
+set "FF_RC=%errorlevel%"
+popd
+exit /b %FF_RC%
+:_main
 rem Freefall (the Start menu entry): start the bundled brain in its own window
 rem unless one already answers, then ask for tasks and run each one with the
 rem Windows client in its default mode, dry-run: nothing is clicked or typed.
