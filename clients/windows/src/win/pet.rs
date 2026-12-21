@@ -1235,7 +1235,7 @@ fn render_frame(hwnd: HWND) {
     with_gfx(dpi, |gfx| {
         render_pet_pixels(gfx, t, hovering, &state, done_at);
         blend_badge_text(gfx, &state, hovering);
-        if n % 60 == 1 {
+        if n % 600 == 1 {
             let center = unsafe { *gfx.bits.add(gfx.height / 2 * gfx.width + gfx.width / 2) };
             diag(&format!("frame {n} center={center:#010x}"));
         }
@@ -1677,7 +1677,8 @@ fn session_thread(rx: Receiver<Cmd>) {
         match c.pump(Duration::from_millis(100)) {
             Ok(Some(ev)) => map_brain_event(ev),
             Ok(None) => {}
-            Err(_) => {
+            Err(e) => {
+                diag(&format!("pump err: {e}"));
                 client = None;
             }
         }
@@ -1702,6 +1703,11 @@ fn ensure_connected(
             exe,
             Duration::from_secs(20),
         )?;
+        diag(&format!(
+            "ensure: started={} owner_token={}",
+            e.started.is_some(),
+            e.owner_token.is_some()
+        ));
         if let Some(slot) = BRAIN.get() {
             let mut g = slot.lock().unwrap_or_else(|e| e.into_inner());
             drop(g.take());
