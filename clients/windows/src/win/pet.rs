@@ -53,17 +53,19 @@ use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_ALL_ACCESS, REG_OPEN_CREATE_OPTIONS, REG_QWORD, RegCloseKey, RegCreateKeyExW,
     RegQueryValueExW, RegSetValueExW,
 };
-use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, ResetEvent, SetEvent, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, CreateEventW, CreateMutexW, GetCurrentThreadId, ResetEvent, SetEvent, WaitForSingleObject,
+};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, GetCursorPos,
-    GetMessageW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, KillTimer, LoadCursorW,
-    MA_NOACTIVATE, MB_ICONQUESTION, MB_TOPMOST, MB_YESNO, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, TRACK_POPUP_MENU_FLAGS, WNDCLASSEXW,
+    GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindowVisible, KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONQUESTION, MB_TOPMOST, MB_YESNO, MSG, MessageBoxW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TRACK_POPUP_MENU_FLAGS, WNDCLASSEXW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -250,6 +252,10 @@ struct Gfx {
     /// 文字 scratch：不透明黑底 + 白字，通道值即覆盖度。
     scratch_dc: HDC,
     scratch_bits: *mut u32,
+    /// 水滴覆盖度掩码（width*height，0=背景，255=水滴实心）。SetWindowRgn 的区域从
+    /// 这份掩码切，而不是从合成画布的 alpha——底座圆/光晕的半透明 alpha（≈140/66）
+    /// 若混进来会把区域切成"圆盘"而非水滴。掩码只记录水滴本体的 fill_cov。
+    drop_mask: *mut u8,
 }
 
 impl Gfx {
@@ -272,6 +278,11 @@ impl Gfx {
             let bubble_font = make_font(13.5, scale);
             // 徽章字体选入 scratch_dc，供 TextOutW/测量用。
             SelectObject(scratch_dc, make_font(10.5, scale));
+            // 水滴覆盖度掩码：Gfx 每会话只建一次、常驻，分配后不再释放（mem::forget
+            // 防止 Vec drop 回收缓冲），与 DIB/DC 随 DC 存活的生命周期一致。
+            let mut drop_mask_buf = vec![0u8; width * height];
+            let drop_mask = drop_mask_buf.as_mut_ptr();
+            std::mem::forget(drop_mask_buf);
             Some(Gfx {
                 bits,
                 width,
@@ -281,6 +292,7 @@ impl Gfx {
                 bubble_font,
                 scratch_dc,
                 scratch_bits,
+                drop_mask,
             })
         }
     }
@@ -984,11 +996,26 @@ fn show_panel() {
             windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0x0004 | 0x0010),
         );
         let _ = ShowWindow(hwnd, SW_SHOW);
-        let _ = SetForegroundWindow(hwnd);
+        // 前台锁经典解法：桌宠是 NOACTIVATE，单击它不会激活本进程，SetForegroundWindow
+        // 可能被系统前台锁拒绝 → 面板可见但键盘焦点仍在用户上一个窗口（打字不进面板，
+        // "命令面板无效"）。挂接当前前台线程的输入队列后再强制前台，随即解除。
+        let fg = GetForegroundWindow();
+        let fg_tid = GetWindowThreadProcessId(fg, None);
+        let my_tid = GetCurrentThreadId();
+        if fg_tid != 0 && fg_tid != my_tid {
+            let _ = AttachThreadInput(fg_tid, my_tid, true);
+            let _ = SetForegroundWindow(hwnd);
+            let _ = AttachThreadInput(fg_tid, my_tid, false);
+        } else {
+            let _ = SetForegroundWindow(hwnd);
+        }
         let edit = edit_hwnd();
         if !edit.0.is_null() {
             let _ = SetFocus(Some(edit));
         }
+        diag(&format!(
+            "show_panel: pos=({px},{py},{pw},{ph}) fg_tid={fg_tid} my_tid={my_tid}"
+        ));
     }
 }
 
@@ -1011,6 +1038,7 @@ fn submit_panel() {
             return;
         }
         let text = get_edit_text(edit);
+        diag(&format!("submit_panel: text_len={}", text.trim().chars().count()));
         if !text.trim().is_empty() {
             send_cmd(Cmd::Text(text));
             post_ui(UiMsg::State(PetState::Thinking));
@@ -1183,6 +1211,7 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
             }
         }
         windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS => {
+            diag("panel edit killfocus -> hide_panel");
             hide_panel();
             call_old(hwnd, msg, wparam, lparam)
         }
@@ -1290,12 +1319,14 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
 
     unsafe {
         let bits = std::slice::from_raw_parts_mut(gfx.bits, w * hgt);
+        let mask = std::slice::from_raw_parts_mut(gfx.drop_mask, w * hgt);
         for py in 0..hgt {
             let wy = (py as f64 + 0.5) / scale;
             let row = py * w;
             for px in 0..w {
                 let wx = (px as f64 + 0.5) / scale;
                 let mut out: u32 = 0;
+                let mut content_cov: f32 = 0.0; // 水滴∪徽章的内容覆盖度（区域掩码用）
 
                 // 到盒中心/光晕中心的距离（逻辑单位）。
                 let cd = (wx - c_wx).hypot(wy - c_wy);
@@ -1355,6 +1386,7 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                 let d_box = drop_sd(bx, by);
                 let d_phys = d_box * k * scale;
                 let fill_cov = edge_coverage(d_phys, feather);
+                content_cov = content_cov.max(fill_cov);
                 if fill_cov > 0.0 {
                     let gt = ((bx + by) / 56.0).clamp(0.0, 1.0);
                     let fg = gradient_color(state, gt);
@@ -1408,6 +1440,7 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                     let hw = cap_w / 2.0;
                     let pd = round_rect_sd(wx, wy, 62.0, bcy, hw, hh, hh);
                     let pcov = edge_coverage(pd * scale, feather);
+                    content_cov = content_cov.max(pcov);
                     if pcov > 0.0 {
                         out = blend(out, 0x00FFFFFF, pcov * 0.8);
                         let stroke = edge_coverage((pd * scale).abs() - 0.25 * scale, feather);
@@ -1423,6 +1456,7 @@ fn render_pet_pixels(gfx: &Gfx, t: f64, hovering: bool, state: &PetState, done_a
                     }
                 }
 
+                mask[row + px] = (content_cov * 255.0).round().clamp(0.0, 255.0) as u8;
                 bits[row + px] = out;
             }
         }
@@ -1602,7 +1636,9 @@ fn present(gfx: &Gfx) {
     }
 }
 
-/// 从画布 alpha 掩码（alpha>=128 视为不透明）切出区域，用于 [`SetWindowRgn`] 裁剪窗口。
+/// 从水滴覆盖度掩码（[`Gfx::drop_mask`]，>=128 视为内容）切出区域，用于 [`SetWindowRgn`]
+/// 裁剪窗口。掩码只记录水滴本体 + 徽章胶囊的覆盖度——不能用合成画布的 alpha，否则
+/// 底座圆/光晕的半透明 alpha 会把区域切成"圆盘"。
 ///
 /// 逐扫描线取水平 run，每个 run 一个矩形；序列化成 RGNDATA（头部 + 矩形数组）交给
 /// [`ExtCreateRegion`]。注意 MSDN：ExtCreateRegion 的 `ncount` 参数是**缓冲区字节数**
@@ -1614,16 +1650,16 @@ unsafe fn region_from_bits(gfx: &Gfx) -> Option<HRGN> {
     if w == 0 || h == 0 {
         return None;
     }
-    let bits = std::slice::from_raw_parts(gfx.bits, w * h);
+    let mask = std::slice::from_raw_parts(gfx.drop_mask, w * h);
     let mut rects: Vec<RECT> = Vec::new();
     let (mut minx, mut miny, mut maxx, mut maxy) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
     for y in 0..h {
         let row = y * w;
         let mut x = 0;
         while x < w {
-            if (bits[row + x] >> 24) >= 128 {
+            if mask[row + x] >= 128 {
                 let start = x;
-                while x < w && (bits[row + x] >> 24) >= 128 {
+                while x < w && mask[row + x] >= 128 {
                     x += 1;
                 }
                 if (start as i32) < minx {
@@ -1869,8 +1905,10 @@ fn stop_mic_thread() {
 
 fn mic_thread() {
     unsafe {
+        diag("mic thread start");
         let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
         if hr.is_err() {
+            diag("mic: CoInitializeEx failed");
             MIC_RUNNING.store(false, Ordering::Relaxed);
             return;
         }
@@ -1884,14 +1922,18 @@ fn mic_thread() {
         let enumerator: Result<IMMDeviceEnumerator, windows::core::Error> = CoCreateInstance(&clsid, None, CLSCTX_ALL);
         let enumerator = match enumerator {
             Ok(e) => e,
-            Err(_) => {
+            Err(e) => {
+                diag(&format!("mic: CoCreateInstance(MMDeviceEnumerator) failed: {e}"));
                 MIC_RUNNING.store(false, Ordering::Relaxed);
                 return;
             }
         };
         let device = match enumerator.GetDefaultAudioEndpoint(eCapture, eConsole) {
             Ok(d) => d,
-            Err(_) => {
+            Err(e) => {
+                diag(&format!(
+                    "mic: GetDefaultAudioEndpoint(capture) failed: {e} — 无默认采集设备或麦克风被隐私设置禁用"
+                ));
                 MIC_RUNNING.store(false, Ordering::Relaxed);
                 return;
             }
@@ -1899,7 +1941,10 @@ fn mic_thread() {
         let audio_client: Result<IAudioClient, windows::core::Error> = device.Activate(CLSCTX_ALL, None);
         let audio_client = match audio_client {
             Ok(c) => c,
-            Err(_) => {
+            Err(e) => {
+                diag(&format!(
+                    "mic: Activate(IMMDevice) failed: {e} — 0x80070005=E_ACCESSDENIED 即麦克风隐私权限未开"
+                ));
                 MIC_RUNNING.store(false, Ordering::Relaxed);
                 return;
             }
@@ -1910,7 +1955,8 @@ fn mic_thread() {
                 CoTaskMemFree(Some(p as *const _));
                 w
             }
-            Err(_) => {
+            Err(e) => {
+                diag(&format!("mic: GetMixFormat failed: {e}"));
                 MIC_RUNNING.store(false, Ordering::Relaxed);
                 return;
             }
@@ -1918,21 +1964,24 @@ fn mic_thread() {
         let channels = wfx.nChannels as usize;
         let rate = wfx.nSamplesPerSec;
         let tag = wfx.wFormatTag;
-        if audio_client
-            .Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 100000, 0, &wfx, None)
-            .is_err()
-        {
+        if let Err(e) = audio_client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 100000, 0, &wfx, None) {
+            diag(&format!("mic: Initialize failed: {e}"));
             MIC_RUNNING.store(false, Ordering::Relaxed);
             return;
         }
-        if audio_client.Start().is_err() {
+        if let Err(e) = audio_client.Start() {
+            diag(&format!("mic: Start failed: {e}"));
             MIC_RUNNING.store(false, Ordering::Relaxed);
             return;
         }
+        // 采集已启动：此行出现 = 麦克风设备可用且 WASAPI 打开成功；缺失 = 采集
+        // 在设备/初始化/权限环节失败（静默），据此区分"麦克风没采到"与"大脑没转写"。
+        diag(&format!("mic capture started rate={rate} ch={channels} tag={tag}"));
         let capture: Result<IAudioCaptureClient, windows::core::Error> = audio_client.GetService();
         let capture = match capture {
             Ok(c) => c,
-            Err(_) => {
+            Err(e) => {
+                diag(&format!("mic: GetService(IAudioCaptureClient) failed: {e}"));
                 let _ = audio_client.Stop();
                 MIC_RUNNING.store(false, Ordering::Relaxed);
                 return;
@@ -1996,6 +2045,7 @@ fn mic_thread() {
             }
             let _ = capture.ReleaseBuffer(num_frames);
         }
+        diag(&format!("mic: capture loop exited errors={errors}"));
         let _ = audio_client.Stop();
         MIC_RUNNING.store(false, Ordering::Relaxed);
     }
