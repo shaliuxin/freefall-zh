@@ -279,7 +279,7 @@ pub const DROP_RADIUS: f64 = 9.0;
 pub const DROP_TANGENT_A: (f64, f64) = (18.43, 7.34);
 pub const DROP_TANGENT_B: (f64, f64) = (7.34, 18.43);
 
-/// 三角形有符号距离（三条边平面的最大值；角部在羽化下略圆，视觉无差）。
+/// 三角形有符号距离（三条边平面最小值的相反数：内负外正；角部在羽化下略圆，视觉无差）。
 fn tri_sd(x: f64, y: f64, a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
     // 有向边平面的最大值：内侧为负。
     let side = |p: (f64, f64), q: (f64, f64)| -> f64 {
@@ -293,10 +293,13 @@ fn tri_sd(x: f64, y: f64, a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
         if len == 0.0 {
             return vx.hypot(vy);
         }
-        // 平面距离 + 顶点修正（顶点外由另两条边兜底，max 组合即凸包）。
+        // 平面距离 + 顶点修正（顶点外由另两条边兜底）。
         cross / len
     };
-    side(a, b).max(side(b, c)).max(side(c, a))
+    // 顶点序 TIP→A→B 在坐标代数里是逆时针（鞋带公式 > 0），内侧三个平面皆正。凸包
+    // SDF 必须内负外正，取 -min。旧代码取 max：内外皆正，min(circle, tri) 里三角
+    // 一边永远输——水滴尖端整块缺失，只剩一个圆球（实机"奇怪图形"根因之一）。
+    -(side(a, b).min(side(b, c)).min(side(c, a)))
 }
 
 /// 水滴在 28×28 伙伴盒坐标下的有符号距离（负=内部）：圆 ∪ 切线三角形。
@@ -320,7 +323,9 @@ pub fn round_rect_sd(x: f64, y: f64, cx: f64, cy: f64, hw: f64, hh: f64, r: f64)
     let qx = (x - cx).abs() - (hw - r);
     let qy = (y - cy).abs() - (hh - r);
     let outside = qx.max(0.0).hypot(qy.max(0.0));
-    let inside = qx.min(qy).min(0.0);
+    // 正确 SDF 取 max(qx,qy) 再夹 0（矩形外的角部距离场）；旧代码 min(qx,qy) 让
+    // 圆角矩形退化成菱形（min 最负的斜带漏进内侧），徽章胶囊被画成菱形。
+    let inside = qx.max(qy).min(0.0);
     outside + inside - r
 }
 

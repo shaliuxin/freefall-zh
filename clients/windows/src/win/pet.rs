@@ -45,7 +45,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
-    eCapture, eConsole,
+    WAVEFORMATEX, eCapture, eConsole,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -58,7 +58,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    GetDoubleClickTime, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE,
+    TRACKMOUSEEVENT, TrackMouseEvent, keybd_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, GetCursorPos,
@@ -996,25 +997,39 @@ fn show_panel() {
             windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0x0004 | 0x0010),
         );
         let _ = ShowWindow(hwnd, SW_SHOW);
+        let vis = IsWindowVisible(hwnd).as_bool();
         // 前台锁经典解法：桌宠是 NOACTIVATE，单击它不会激活本进程，SetForegroundWindow
         // 可能被系统前台锁拒绝 → 面板可见但键盘焦点仍在用户上一个窗口（打字不进面板，
         // "命令面板无效"）。挂接当前前台线程的输入队列后再强制前台，随即解除。
         let fg = GetForegroundWindow();
         let fg_tid = GetWindowThreadProcessId(fg, None);
         let my_tid = GetCurrentThreadId();
-        if fg_tid != 0 && fg_tid != my_tid {
+        let fg_ok = if fg_tid != 0 && fg_tid != my_tid {
             let _ = AttachThreadInput(fg_tid, my_tid, true);
-            let _ = SetForegroundWindow(hwnd);
+            let r = SetForegroundWindow(hwnd);
             let _ = AttachThreadInput(fg_tid, my_tid, false);
+            r
         } else {
-            let _ = SetForegroundWindow(hwnd);
-        }
+            SetForegroundWindow(hwnd)
+        };
+        // SetFocus 返回实际拿到焦点的窗口（Result<HWND>）；不等于 EDIT 即焦点没进去。
         let edit = edit_hwnd();
+        let mut focus_is_edit = false;
         if !edit.0.is_null() {
-            let _ = SetFocus(Some(edit));
+            focus_is_edit = SetFocus(Some(edit)).map(|h| h.0 == edit.0).unwrap_or(false);
+        }
+        if !fg_ok.as_bool() {
+            // 前台锁仍拒绝激活：模拟一次 ALT 按键解除锁定后重试（经典手法）。
+            keybd_event(0xA4, 0, KEYBD_EVENT_FLAGS(0), 0); // VK_MENU 按下
+            keybd_event(0xA4, 0, KEYEVENTF_KEYUP, 0); // VK_MENU 抬起
+            let _ = SetForegroundWindow(hwnd);
+            if !edit.0.is_null() {
+                focus_is_edit = SetFocus(Some(edit)).map(|h| h.0 == edit.0).unwrap_or(false);
+            }
         }
         diag(&format!(
-            "show_panel: pos=({px},{py},{pw},{ph}) fg_tid={fg_tid} my_tid={my_tid}"
+            "show_panel: pos=({px},{py},{pw},{ph}) vis={vis} fg_ok={} focus_is_edit={focus_is_edit} fg_tid={fg_tid} my_tid={my_tid}",
+            fg_ok.as_bool()
         ));
     }
 }
@@ -1949,11 +1964,18 @@ fn mic_thread() {
                 return;
             }
         };
-        let wfx = match audio_client.GetMixFormat() {
+        // 混音格式通常是 WAVEFORMATEXTENSIBLE（wFormatTag=0xFFFE、cbSize=22，头后
+        // 还有 22 字节扩展数据：SubFormat GUID / ChannelMask / ValidBits）。只复制
+        // 18 字节头就交给 Initialize，它会按 cbSize 读到相邻垃圾内存 → 0x80070057
+        // E_INVALIDARG（实机定论）。整块拷进活到 Initialize 结束的 Vec。
+        let (wfx_buf, head) = match audio_client.GetMixFormat() {
             Ok(p) => {
-                let w = *p;
+                let head = *p;
+                let total = std::mem::size_of::<WAVEFORMATEX>() + head.cbSize as usize;
+                let mut buf = vec![0u8; total];
+                std::ptr::copy_nonoverlapping(p as *const u8, buf.as_mut_ptr(), total);
                 CoTaskMemFree(Some(p as *const _));
-                w
+                (buf, head)
             }
             Err(e) => {
                 diag(&format!("mic: GetMixFormat failed: {e}"));
@@ -1961,10 +1983,11 @@ fn mic_thread() {
                 return;
             }
         };
-        let channels = wfx.nChannels as usize;
-        let rate = wfx.nSamplesPerSec;
-        let tag = wfx.wFormatTag;
-        if let Err(e) = audio_client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 100000, 0, &wfx, None) {
+        let channels = head.nChannels as usize;
+        let rate = head.nSamplesPerSec;
+        let tag = head.wFormatTag;
+        let wfx: &WAVEFORMATEX = &*(wfx_buf.as_ptr() as *const WAVEFORMATEX);
+        if let Err(e) = audio_client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 100000, 0, wfx, None) {
             diag(&format!("mic: Initialize failed: {e}"));
             MIC_RUNNING.store(false, Ordering::Relaxed);
             return;
