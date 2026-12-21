@@ -37,10 +37,11 @@ use windows::Win32::Foundation::{
     COLORREF, GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WAIT_EVENT, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
-    ANTIALIASED_QUALITY, BI_RGB, BLENDFUNCTION, BeginPaint, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection,
-    CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteObject, EndPaint, FW_MEDIUM, FillRect,
-    GetStockObject, GetTextExtentPoint32W, HBRUSH, HDC, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT, TextOutW, WHITE_BRUSH,
+    ANTIALIASED_QUALITY, BI_RGB, BeginPaint, BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection,
+    CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DIB_RGB_COLORS, DeleteObject, EndPaint, ExtCreateRegion, FW_MEDIUM,
+    FillRect, GetStockObject, GetTextExtentPoint32W, HBRUSH, HDC, HGDIOBJ, HRGN, InvalidateRect, OUT_DEFAULT_PRECIS,
+    PAINTSTRUCT, RDH_RECTANGLES, RGNDATA, RGNDATAHEADER, SRCCOPY, SelectObject, SetBkMode, SetTextColor, SetWindowRgn,
+    TRANSPARENT, TextOutW, WHITE_BRUSH,
 };
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED, IAudioCaptureClient, IAudioClient, IMMDeviceEnumerator,
@@ -59,10 +60,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, GetCursorPos,
-    GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, KillTimer, LoadCursorW, MA_NOACTIVATE,
-    MB_ICONQUESTION, MB_TOPMOST, MB_YESNO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE,
-    SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TRACK_POPUP_MENU_FLAGS, WNDCLASSEXW,
+    GetMessageW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsWindowVisible, KillTimer, LoadCursorW,
+    MA_NOACTIVATE, MB_ICONQUESTION, MB_TOPMOST, MB_YESNO, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, TRACK_POPUP_MENU_FLAGS, WNDCLASSEXW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -387,9 +388,7 @@ pub fn run() -> i32 {
     }
 
     unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-        };
+        use windows::Win32::UI::WindowsAndMessaging::{WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST};
         // 面板：不透明弹出，可激活（要键盘焦点），不上任务栏。
         let _ = CreateWindowExW(
             windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0),
@@ -422,10 +421,12 @@ pub fn run() -> i32 {
             None,
             None,
         );
-        // 桌宠：分层透明窗，置顶、不上任务栏、不抢焦点。
+        // 桌宠：普通窗口（非分层）+ WM_PAINT BitBlt + SetWindowRgn 按 alpha 切形。
+        // GDI region 裁剪不经过 DWM 合成，任何机器都可见；分层/ULW 路径在个别机器上
+        // 完全不合成（实机：窗口存在、visible、ULW 返回 Ok，屏幕却一个像素都没有）。
         let pet = CreateWindowExW(
             windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(
-                WS_EX_LAYERED.0 | WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0,
+                WS_EX_TOPMOST.0 | WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0,
             ),
             pw(PET_CLASS),
             PCWSTR::default(),
@@ -678,6 +679,32 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             // SAFETY: 会话线程 Box::into_raw 装箱，这里取回并释放。
             let m = Box::from_raw(lparam.0 as *mut UiMsg);
             handle_ui_msg(*m);
+            LRESULT(0)
+        }
+        // 普通窗口渲染：跳过类背景刷的擦除（避免白闪），WM_PAINT 时把整块画布
+        // 从内存 DC BitBlt 到客户区；窗口形状由 present() 的 SetWindowRgn 裁剪。
+        windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND => LRESULT(1),
+        windows::Win32::UI::WindowsAndMessaging::WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let dpi = GetDpiForWindow(hwnd);
+            let _ = with_gfx(dpi, |gfx| {
+                // SAFETY: 闭包是安全上下文，BitBlt 需显式 unsafe 块；hdc 来自 BeginPaint。
+                unsafe {
+                    let _ = BitBlt(
+                        hdc,
+                        0,
+                        0,
+                        gfx.width as i32,
+                        gfx.height as i32,
+                        Some(gfx.memdc),
+                        0,
+                        0,
+                        SRCCOPY,
+                    );
+                }
+            });
+            let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED => {
@@ -1532,52 +1559,129 @@ fn estimate_text_width(text: &str) -> f64 {
         .sum::<f64>()
 }
 
+/// 把一帧呈现到桌宠窗口：普通窗口路径，不依赖 DWM 对分层窗口的合成。
+///
+/// 步骤：①窗口尺寸跟随画布（物理像素）；②按 alpha 掩码用 [`region_from_bits`] +
+/// [`SetWindowRgn`] 切出水滴形——**系统接管区域句柄，无需手动释放**，下一帧换新
+/// 区域时旧区域由系统自动回收，故逐帧调用不泄漏；③请求重绘 → WM_PAINT 把画布
+/// BitBlt 到客户区。GDI region 裁剪不走合成器，任何机器都可见（分层/ULW 路径在
+/// 个别机器上完全不合成：窗口存在、visible、ULW 返回 Ok，屏幕却一个像素都没有）。
 fn present(gfx: &Gfx) {
     unsafe {
         let hwnd = pet_hwnd();
         if hwnd.0.is_null() {
             return;
         }
-        let size = SIZE {
-            cx: gfx.width as i32,
-            cy: gfx.height as i32,
-        };
-        let blend = BLENDFUNCTION {
-            BlendOp: 0, // AC_SRC_OVER
-            BlendFlags: 0,
-            SourceConstantAlpha: 255,
-            AlphaFormat: 1, // AC_SRC_ALPHA：逐像素 alpha
-        };
-        static ULW_OK: AtomicBool = AtomicBool::new(false);
-        static ULW_ERRS: AtomicU64 = AtomicU64::new(0);
-        match windows::Win32::UI::WindowsAndMessaging::UpdateLayeredWindow(
+        // 窗口客户区 = 画布物理尺寸。SWP_NOMOVE 不动位置（位置由 position_pet/拖动管理）。
+        let _ = SetWindowPos(
             hwnd,
             None,
-            None,
-            Some(&size),
-            Some(gfx.memdc),
-            None,
-            COLORREF(0),
-            Some(&blend),
-            windows::Win32::UI::WindowsAndMessaging::ULW_ALPHA,
-        ) {
-            Ok(()) => {
-                if !ULW_OK.swap(true, Ordering::Relaxed) {
-                    diag("ULW first call ok");
+            0,
+            0,
+            gfx.width as i32,
+            gfx.height as i32,
+            windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0x0002 | 0x0004 | 0x0010),
+        );
+        let rgn = region_from_bits(gfx);
+        let region_ok = rgn.is_some();
+        if let Some(r) = rgn {
+            // SetWindowRgn 成功后系统接管 r；之后不得再对 r 做任何调用（含 DeleteObject）。
+            let _ = SetWindowRgn(hwnd, Some(r), true);
+        }
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        static FIRST: AtomicBool = AtomicBool::new(false);
+        if !FIRST.swap(true, Ordering::Relaxed) {
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rect);
+            let vis = IsWindowVisible(hwnd).as_bool();
+            diag(&format!(
+                "present first: win=({},{},{},{}) visible={} region_ok={}",
+                rect.left, rect.top, rect.right, rect.bottom, vis, region_ok
+            ));
+        }
+    }
+}
+
+/// 从画布 alpha 掩码（alpha>=128 视为不透明）切出区域，用于 [`SetWindowRgn`] 裁剪窗口。
+///
+/// 逐扫描线取水平 run，每个 run 一个矩形；序列化成 RGNDATA（头部 + 矩形数组）交给
+/// [`ExtCreateRegion`]。注意 MSDN：ExtCreateRegion 的 `ncount` 参数是**缓冲区字节数**
+/// （不是矩形个数），矩形个数写在头部 `RGNDATAHEADER.nCount` 字段里。返回的 HRGN 由
+/// 调用方（[`present`] → SetWindowRgn）移交系统接管，本函数不释放。
+unsafe fn region_from_bits(gfx: &Gfx) -> Option<HRGN> {
+    let w = gfx.width;
+    let h = gfx.height;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let bits = std::slice::from_raw_parts(gfx.bits, w * h);
+    let mut rects: Vec<RECT> = Vec::new();
+    let (mut minx, mut miny, mut maxx, mut maxy) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for y in 0..h {
+        let row = y * w;
+        let mut x = 0;
+        while x < w {
+            if (bits[row + x] >> 24) >= 128 {
+                let start = x;
+                while x < w && (bits[row + x] >> 24) >= 128 {
+                    x += 1;
                 }
-            }
-            Err(e) => {
-                let n = ULW_ERRS.fetch_add(1, Ordering::Relaxed) + 1;
-                if n <= 3 {
-                    diag(&format!(
-                        "ULW Err({e}) gle={} frame_n={}",
-                        GetLastError().0,
-                        FRAMES.load(Ordering::Relaxed)
-                    ));
+                if (start as i32) < minx {
+                    minx = start as i32;
                 }
+                if (x as i32) > maxx {
+                    maxx = x as i32;
+                }
+                if (y as i32) < miny {
+                    miny = y as i32;
+                }
+                if ((y + 1) as i32) > maxy {
+                    maxy = (y + 1) as i32;
+                }
+                rects.push(RECT {
+                    left: start as i32,
+                    top: y as i32,
+                    right: x as i32,
+                    bottom: (y + 1) as i32,
+                });
+            } else {
+                x += 1;
             }
         }
     }
+    if rects.is_empty() {
+        return None; // 全透明：不设区域，窗口保持默认整矩形（此时本就没有可见内容）。
+    }
+    // 序列化：RGNDATAHEADER（dwSize/iType/nCount/nRgnSize/rcBound）+ N×RECT，全小端。
+    let n = rects.len() as u32;
+    let hdr = std::mem::size_of::<RGNDATAHEADER>() as u32;
+    let mut buf: Vec<u8> = Vec::with_capacity(hdr as usize + rects.len() * std::mem::size_of::<RECT>());
+    buf.extend_from_slice(&hdr.to_ne_bytes()); // dwSize = sizeof(RGNDATAHEADER)
+    buf.extend_from_slice(&RDH_RECTANGLES.to_ne_bytes()); // iType
+    buf.extend_from_slice(&n.to_ne_bytes()); // nCount（矩形个数）
+    buf.extend_from_slice(&0u32.to_ne_bytes()); // nRgnSize
+    let bound = RECT {
+        left: minx,
+        top: miny,
+        right: maxx,
+        bottom: maxy,
+    };
+    buf.extend_from_slice(&bound.left.to_ne_bytes());
+    buf.extend_from_slice(&bound.top.to_ne_bytes());
+    buf.extend_from_slice(&bound.right.to_ne_bytes());
+    buf.extend_from_slice(&bound.bottom.to_ne_bytes());
+    for r in &rects {
+        buf.extend_from_slice(&r.left.to_ne_bytes());
+        buf.extend_from_slice(&r.top.to_ne_bytes());
+        buf.extend_from_slice(&r.right.to_ne_bytes());
+        buf.extend_from_slice(&r.bottom.to_ne_bytes());
+    }
+    // ExtCreateRegion 的 ncount 参数 = 缓冲区字节数（MSDN）；lpdata 指向上面的 RGNDATA。
+    let hrgn = ExtCreateRegion(None, buf.len() as u32, buf.as_ptr() as *const RGNDATA);
+    if hrgn.0.is_null() {
+        return None;
+    }
+    Some(hrgn)
 }
 
 fn track_mouse_leave(hwnd: HWND) {
