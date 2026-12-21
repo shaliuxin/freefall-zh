@@ -14,6 +14,8 @@ use std::io::{BufRead, BufReader, Read};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -55,6 +57,14 @@ pub fn command(python: &Path, addr: SocketAddr, token: &str) -> Command {
         // A brain given an owner token serves only the app holding it.
         // The brain reads it once and removes it from its environment.
         .env(owner::TOKEN_ENV, token);
+    // CREATE_NO_WINDOW (0x08000000): the pet client is a GUI-subsystem process
+    // with no console of its own; without this flag Windows gives the
+    // console-subsystem brain python.exe a console window of its own, and
+    // closing that window kills the brain -- the client then reconnects and
+    // respawns it, an endless close/reopen loop. The brain's stdio is piped,
+    // so no console is needed for I/O.
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
     cmd
 }
 
