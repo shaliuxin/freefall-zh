@@ -21,7 +21,7 @@
 
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -67,8 +67,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::pet::{
-    MenuAction, PET_HEIGHT, PET_WIDTH, PetState, blend, drop_sd, edge_coverage, is_drag, pet_disclosure, prepare_audio,
-    round_rect_sd,
+    MenuAction, PET_HEIGHT, PET_WIDTH, PetState, blend, default_origin, drop_sd, edge_coverage, is_drag,
+    pet_disclosure, prepare_audio, round_rect_sd,
 };
 
 // ---------------------------------------------------------------------------
@@ -139,6 +139,25 @@ static SHOW_EVENT_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
 static CMD_TX: OnceLock<Sender<Cmd>> = OnceLock::new();
 static BRAIN: OnceLock<Mutex<Option<crate::brain::StartedBrain>>> = OnceLock::new();
+
+// ---------------------------------------------------------------------------
+// 诊断日志（%TEMP%\freefall-pet-diag.log）：启动/渲染链定位用，静默追加。
+// ---------------------------------------------------------------------------
+
+static DIAG_T0: OnceLock<Instant> = OnceLock::new();
+
+fn diag(msg: &str) {
+    use std::io::Write;
+    let t0 = *DIAG_T0.get_or_init(Instant::now);
+    let ms = t0.elapsed().as_millis();
+    let path = std::env::temp_dir().join("freefall-pet-diag.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{ms:>7} ms  {msg}");
+    }
+}
+
+/// 渲染帧计数（诊断用）。
+static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     /// 渲染资源只在主线程用（DIB 指针、GDI 对象非 Send）。
@@ -312,6 +331,11 @@ fn with_gfx<R>(dpi: u32, f: impl FnOnce(&mut Gfx) -> R) -> Option<R> {
         let mut cur = g.borrow_mut();
         if cur.is_none() {
             *cur = Gfx::new(dpi);
+            diag(if cur.is_some() {
+                "Gfx::new ok"
+            } else {
+                "Gfx::new FAILED (render disabled)"
+            });
         }
         cur.as_mut().map(f)
     })
@@ -323,7 +347,9 @@ fn with_gfx<R>(dpi: u32, f: impl FnOnce(&mut Gfx) -> R) -> Option<R> {
 
 /// 桌宠入口（`bin/pet.rs` 调用）。返回进程退出码。
 pub fn run() -> i32 {
+    diag("run start");
     if let Err(e) = crate::win::init() {
+        diag(&format!("win::init failed: {e}"));
         eprintln!("{e}");
         return 1;
     }
@@ -422,14 +448,26 @@ pub fn run() -> i32 {
         }
     }
 
-    let origin = load_origin().unwrap_or((0.0, 0.0));
+    let origin = match load_origin() {
+        Some(o) => o,
+        None => default_origin(PET_WIDTH as f64, PET_HEIGHT as f64, work_area()),
+    };
     ui(|u| u.origin = origin);
+    diag(&format!("origin={origin:?}"));
+    // WM_CREATE 时已按默认原点摆过一次窗；这里按保存/默认值再摆一次。
+    {
+        let pet = pet_hwnd();
+        if !pet.0.is_null() {
+            position_pet(pet, origin.0, origin.1);
+        }
+    }
 
-    // 首次同意框（DryRun 桌宠也告知共享边界）。
-    let disclosed = ui(|u| u.disclosed);
+    // 首次同意框（DryRun 桌宠也告知共享边界）；同意后持久化，之后启动不再弹。
+    let disclosed = ui(|u| u.disclosed) || load_disclosed();
     if !disclosed {
-        ui(|u| u.disclosed = true);
         ask_consent();
+        save_disclosed();
+        ui(|u| u.disclosed = true);
     }
 
     // 会话线程。
@@ -535,8 +573,11 @@ unsafe extern "system" fn pet_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let _ = with_gfx(dpi, |_| ());
             let (x, y) = ui(|u| u.origin);
             position_pet(hwnd, x, y);
-            SetTimer(Some(hwnd), IDT_ANIM, 33, None);
-            SetTimer(Some(hwnd), IDT_SHOWPOLL, 200, None);
+            let ta = SetTimer(Some(hwnd), IDT_ANIM, 33, None);
+            let ts = SetTimer(Some(hwnd), IDT_SHOWPOLL, 200, None);
+            diag(&format!(
+                "WM_CREATE dpi={dpi} origin=({x},{y}) timer_anim={ta} timer_poll={ts}"
+            ));
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER => match wparam.0 {
@@ -837,6 +878,52 @@ unsafe fn write_qword(hkey: HKEY, name: PCWSTR, v: f64) {
     let _ = RegSetValueExW(hkey, name, None, REG_QWORD, Some(&bytes));
 }
 
+/// 同意框是否已持久化过（首次启动弹过一次后不再弹）。
+fn load_disclosed() -> bool {
+    unsafe {
+        let mut hkey = HKEY(std::ptr::null_mut());
+        let err = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            pw(crate::pet::REG_KEY),
+            None,
+            PCWSTR::default(),
+            REG_OPEN_CREATE_OPTIONS(0),
+            KEY_ALL_ACCESS,
+            None,
+            &mut hkey,
+            None,
+        );
+        if err.0 != 0 {
+            return false;
+        }
+        let v = read_qword(hkey, w!("Disclosed"));
+        let _ = RegCloseKey(hkey);
+        v.unwrap_or(0.0) > 0.0
+    }
+}
+
+fn save_disclosed() {
+    unsafe {
+        let mut hkey = HKEY(std::ptr::null_mut());
+        let err = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            pw(crate::pet::REG_KEY),
+            None,
+            PCWSTR::default(),
+            REG_OPEN_CREATE_OPTIONS(0),
+            KEY_ALL_ACCESS,
+            None,
+            &mut hkey,
+            None,
+        );
+        if err.0 != 0 {
+            return;
+        }
+        write_qword(hkey, w!("Disclosed"), 1.0);
+        let _ = RegCloseKey(hkey);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 命令面板 / 气泡 / 菜单
 // ---------------------------------------------------------------------------
@@ -1134,6 +1221,7 @@ unsafe extern "system" fn bubble_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
 // ---------------------------------------------------------------------------
 
 fn render_frame(hwnd: HWND) {
+    let n = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     let (t, hovering, state, done_at) = ui(|u| {
         if u.t0.is_none() {
@@ -1147,6 +1235,10 @@ fn render_frame(hwnd: HWND) {
     with_gfx(dpi, |gfx| {
         render_pet_pixels(gfx, t, hovering, &state, done_at);
         blend_badge_text(gfx, &state, hovering);
+        if n % 60 == 1 {
+            let center = unsafe { *gfx.bits.add(gfx.height / 2 * gfx.width + gfx.width / 2) };
+            diag(&format!("frame {n} center={center:#010x}"));
+        }
         present(gfx);
     });
 }
@@ -1456,7 +1548,9 @@ fn present(gfx: &Gfx) {
             SourceConstantAlpha: 255,
             AlphaFormat: 1, // AC_SRC_ALPHA：逐像素 alpha
         };
-        let _ = windows::Win32::UI::WindowsAndMessaging::UpdateLayeredWindow(
+        static ULW_OK: AtomicBool = AtomicBool::new(false);
+        static ULW_ERRS: AtomicU64 = AtomicU64::new(0);
+        match windows::Win32::UI::WindowsAndMessaging::UpdateLayeredWindow(
             hwnd,
             None,
             None,
@@ -1466,7 +1560,19 @@ fn present(gfx: &Gfx) {
             COLORREF(0),
             Some(&blend),
             windows::Win32::UI::WindowsAndMessaging::ULW_ALPHA,
-        );
+        ) {
+            Ok(()) => {
+                if !ULW_OK.swap(true, Ordering::Relaxed) {
+                    diag("ULW first call ok");
+                }
+            }
+            Err(e) => {
+                let n = ULW_ERRS.fetch_add(1, Ordering::Relaxed) + 1;
+                if n <= 3 {
+                    diag(&format!("ULW Err({e}) gle={} frame_n={}", GetLastError().0, FRAMES.load(Ordering::Relaxed)));
+                }
+            }
+        }
     }
 }
 
@@ -1502,6 +1608,7 @@ fn poll_show_event(hwnd: HWND) {
 // ---------------------------------------------------------------------------
 
 fn session_thread(rx: Receiver<Cmd>) {
+    diag("session thread start");
     let mut failures = 0u32;
     let mut backoff = 1u64;
     let mut client: Option<Client<WsTransport>> = None;
@@ -1542,9 +1649,11 @@ fn session_thread(rx: Receiver<Cmd>) {
                     client = Some(c);
                     failures = 0;
                     backoff = 1;
+                    diag("brain + websocket connected");
                     post_ui(UiMsg::State(PetState::Idle));
                 }
-                Err(_e) => {
+                Err(e) => {
+                    diag(&format!("ensure_connected failed: {e}"));
                     failures += 1;
                     let state = if failures >= 2 {
                         PetState::Unreachable

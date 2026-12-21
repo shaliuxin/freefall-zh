@@ -5,6 +5,9 @@
 //! 右键菜单、状态色板与徽章、Say 气泡、断线重连。所有会做决定的东西都在
 //! OS 中立的 `freefall_windows::pet`；Win32 窗口/绘制/音频在 `win::pet`。
 
+// 桌宠是纯 GUI 应用：从开始菜单启动时不应附带控制台黑框。
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 #[cfg(not(windows))]
 fn main() {
     eprintln!("freefall-pet 是 Win32 应用；只能在 Windows 上运行");
