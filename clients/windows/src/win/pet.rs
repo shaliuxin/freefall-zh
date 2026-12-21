@@ -1569,7 +1569,11 @@ fn present(gfx: &Gfx) {
             Err(e) => {
                 let n = ULW_ERRS.fetch_add(1, Ordering::Relaxed) + 1;
                 if n <= 3 {
-                    diag(&format!("ULW Err({e}) gle={} frame_n={}", GetLastError().0, FRAMES.load(Ordering::Relaxed)));
+                    diag(&format!(
+                        "ULW Err({e}) gle={} frame_n={}",
+                        GetLastError().0,
+                        FRAMES.load(Ordering::Relaxed)
+                    ));
                 }
             }
         }
