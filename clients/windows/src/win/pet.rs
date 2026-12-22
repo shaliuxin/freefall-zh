@@ -1208,7 +1208,33 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
                 let old = SetWindowLongPtrW(e, GWLP_WNDPROC, edit_proc as *const () as isize);
                 OLD_EDIT_PROC.store(old, Ordering::Relaxed);
             }
+            diag(&format!(
+                "panel WM_CREATE: EDIT_HWND={} (0=EDIT 创建失败)",
+                EDIT_HWND.load(Ordering::Relaxed)
+            ));
             LRESULT(0)
+        }
+        // 面板被 show_panel 调整大小时，让 EDIT 填满客户区（留小边距）：用户点面板
+        // 任意位置都能获得焦点输入，不再依赖"恰好点到那 224×24 的小输入框"。
+        windows::Win32::UI::WindowsAndMessaging::WM_SIZE => {
+            let edit = edit_hwnd();
+            if !edit.0.is_null() {
+                let mut cr = RECT::default();
+                let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut cr);
+                let w = (cr.right - cr.left).max(0);
+                let h = (cr.bottom - cr.top).max(0);
+                const M: i32 = 6;
+                let _ = SetWindowPos(
+                    edit,
+                    None,
+                    M,
+                    M,
+                    (w - 2 * M).max(0),
+                    (h - 2 * M).max(0),
+                    windows::Win32::UI::WindowsAndMessaging::SET_WINDOW_POS_FLAGS(0x0004 | 0x0010),
+                );
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_DESTROY => {
             PANEL_HWND.store(0, Ordering::Relaxed);
@@ -1236,9 +1262,11 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam
                 call_old(hwnd, msg, wparam, lparam)
             }
         }
+        // 不再"失焦即隐藏"：实机焦点在桌宠(NOACTIVATE)/面板间闪失，EDIT 刚拿到焦点
+        // 就被 killfocus 隐藏，用户永远来不及输入（"白条、无法输入"）。面板保持打开，
+        // 只在回车(提交)/Esc 时关闭。
         windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS => {
-            diag("panel edit killfocus -> hide_panel");
-            hide_panel();
+            diag("panel edit killfocus (panel stays open)");
             call_old(hwnd, msg, wparam, lparam)
         }
         _ => call_old(hwnd, msg, wparam, lparam),
@@ -1997,7 +2025,18 @@ fn mic_thread() {
         };
         let channels = head.nChannels as usize;
         let rate = head.nSamplesPerSec;
-        let tag = head.wFormatTag;
+        // 现代声卡混音格式几乎都是 WAVE_FORMAT_EXTENSIBLE（wFormatTag=0xFFFE=65534），
+        // 真实的 PCM16/IEEE-float 格式藏在扩展数据的 SubFormat GUID 里。布局：
+        // WAVEFORMATEX(18) + Samples(2) + dwChannelMask(4) + SubFormat(16)，故
+        // SubFormat.Data1 位于 offset 24（=1 KSDATAFORMAT_SUBTYPE_PCM、=3 _IEEE_FLOAT）。
+        // 不解析它，tag=65534 会落进下方 match 的 `_ => Vec::new()` 分支，音频被整段
+        // 丢弃（实机 sent=0 定论）。
+        let tag: u32 = if head.wFormatTag == 0xFFFE {
+            let sub = std::ptr::read_unaligned(wfx_buf.as_ptr().add(24) as *const u32);
+            sub & 0xFFFF
+        } else {
+            head.wFormatTag as u32
+        };
         let wfx: &WAVEFORMATEX = &*(wfx_buf.as_ptr() as *const WAVEFORMATEX);
         if let Err(e) = audio_client.Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 100000, 0, wfx, None) {
             diag(&format!("mic: Initialize failed: {e}"));
