@@ -65,8 +65,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CallWindowProcW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
     IsWindowVisible, KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONQUESTION, MB_TOPMOST, MB_YESNO, MSG, MessageBoxW,
-    PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SetForegroundWindow,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TRACK_POPUP_MENU_FLAGS, WNDCLASSEXW,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    TRACK_POPUP_MENU_FLAGS, WM_SETFONT, WNDCLASSEXW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -138,6 +139,9 @@ static OLD_EDIT_PROC: AtomicIsize = AtomicIsize::new(0);
 static VOICE_ON: AtomicBool = AtomicBool::new(false);
 static MIC_RUNNING: AtomicBool = AtomicBool::new(false);
 static MIC_STOP: AtomicBool = AtomicBool::new(false);
+/// 本次语音会话已 send_cmd(Cmd::Audio) 的帧数（诊断用：确认麦克风采到的音频
+/// 是否真的转发给大脑；0 = 采到了但没发，>0 = 已发出，问题在大脑转写侧）。
+static MIC_SENT: AtomicU64 = AtomicU64::new(0);
 /// 隐藏/重显命名事件句柄（第一实例启动时打开一次，轮询复用）。
 static SHOW_EVENT_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
@@ -1174,6 +1178,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             let edit_style = windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
                 windows::Win32::UI::WindowsAndMessaging::WS_CHILD.0
                     | windows::Win32::UI::WindowsAndMessaging::WS_VISIBLE.0
+                    | windows::Win32::UI::WindowsAndMessaging::WS_BORDER.0
                     | (ES_AUTOHSCROLL as u32)
                     | (ES_NOHIDESEL as u32),
             );
@@ -1193,6 +1198,12 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpara
             );
             if let Ok(e) = edit {
                 EDIT_HWND.store(e.0 as isize, Ordering::Relaxed);
+                // EDIT 默认无字体：在 PerMonitorV2 下系统默认字体可能极小甚至不渲染，
+                // 视觉上就是一条空白（用户看到"白条"、以为无法输入）。显式设字体 +
+                // 边框，让输入框清晰可见、caret 可定位。
+                let dpi = GetDpiForWindow(hwnd);
+                let font = make_font(10.5, dpi as f64 / 96.0);
+                let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(font.0 as isize as usize)), Some(LPARAM(1)));
                 // 子类化 EDIT：拦截回车/Esc/失焦。
                 let old = SetWindowLongPtrW(e, GWLP_WNDPROC, edit_proc as *const () as isize);
                 OLD_EDIT_PROC.store(old, Ordering::Relaxed);
@@ -1908,6 +1919,7 @@ fn start_mic_thread() {
         return; // 已在跑。
     }
     MIC_STOP.store(false, Ordering::Relaxed);
+    MIC_SENT.store(0, Ordering::Relaxed);
     std::thread::spawn(mic_thread);
 }
 
@@ -2063,12 +2075,17 @@ fn mic_thread() {
                     let prepared = prepare_audio(&pcm, channels, rate);
                     if !prepared.is_empty() {
                         send_cmd(Cmd::Audio(prepared));
+                        MIC_SENT.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
             let _ = capture.ReleaseBuffer(num_frames);
         }
-        diag(&format!("mic: capture loop exited errors={errors}"));
+        diag(&format!(
+            "mic: capture loop exited errors={} sent={} (sent>0=音频已转发大脑，问题在转写侧；sent=0=采到但没发)",
+            errors,
+            MIC_SENT.load(Ordering::Relaxed)
+        ));
         let _ = audio_client.Stop();
         MIC_RUNNING.store(false, Ordering::Relaxed);
     }
